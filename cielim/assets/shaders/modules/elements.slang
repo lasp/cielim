@@ -41,7 +41,6 @@ public struct GeometryInfo
     public uint* index_address; // Unused for now
     public BvhGpuNode* bvh_node_address;
     public BvhGpuTriangle* bvh_triangle_address;
-    public uint mesh_count;
 };
 
 public struct MeshInfo
@@ -53,8 +52,27 @@ public struct MeshInfo
     public uint tri_offset;
 };
 
+public struct InstanceInfo
+{
+    public uint mesh_index;
+    public uint flags;
+};
+
 public struct SceneInfo
 {
+    public InstanceInfo* instances_address;
+    public uint instance_count;
+};
+
+public struct InstanceTransform
+{
+    public float3x4 object_to_world;
+    public float3x4 world_to_object;
+};
+
+public struct ViewInfo
+{
+    public InstanceTransform* instance_transforms_address;
     public float4x4 view_projection;
     public float3 sun_position;
 };

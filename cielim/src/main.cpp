@@ -223,11 +223,38 @@ auto run(const std::filesystem::path& base_path) -> int
 
     const cielim::mesh::MeshData shape = std::move(shape_result).value();
 
-    if (const auto result = mesh_registry.upload(shape); !result.has_value())
+    auto upload_result = mesh_registry.upload(shape);
+
+    if (!upload_result.has_value())
     {
-        fatal_error(&window, result.error().message());
+        fatal_error(&window, upload_result.error().message());
         return EXIT_FAILURE;
     }
+
+    const cielim::mesh::MeshHandle mesh_handle = std::move(upload_result).value();
+
+    std::vector<cielim::snapshot::Instance> instances;
+
+    instances.push_back(
+        cielim::snapshot::Instance{
+            .mesh_handle = mesh_handle,
+            .position = cielim::math::DVec3(0.0f, 0.0f, 0.0f),
+            .orientation = cielim::math::Quat(1.0f, 0.0f, 0.0f, 0.0f),
+            .scale = cielim::math::Vec3(1.0f, 1.0f, 1.0f),
+        }
+    );
+
+    auto tables_result = cielim::render::vk::SceneTables::create(
+        vk_context, vk_allocator, frames_in_flight, static_cast<uint32_t>(instances.size())
+    );
+
+    if (!tables_result.has_value())
+    {
+        fatal_error(&window, tables_result.error().message());
+        return EXIT_FAILURE;
+    }
+
+    const auto tables = std::move(tables_result).value();
 
     cielim::snapshot::Camera camera;
 
@@ -242,7 +269,9 @@ auto run(const std::filesystem::path& base_path) -> int
 
     camera.set_fov_aspect(cielim::math::radians(60.0f), view_width / view_height);
 
-    auto view_result = cielim::render::vk::SceneView::create(vk_context, vk_allocator, frames_in_flight);
+    auto view_result = cielim::render::vk::SceneView::create(
+        vk_context, vk_allocator, frames_in_flight, static_cast<uint32_t>(instances.size())
+    );
 
     if (!view_result.has_value())
     {
@@ -400,17 +429,13 @@ auto run(const std::filesystem::path& base_path) -> int
             return EXIT_FAILURE;
         }
 
-        constexpr float AU = 1.496e11f;
-
-        cielim::math::Vec3 sun_position(AU, 0.0f, 0.0f);
-
-        if (const auto result = view.update(camera, sun_position, frame_index); !result.has_value())
+        if (const auto result = tables.update(instances, frame_index); !result.has_value())
         {
             fatal_error(&window, result.error().message());
             return EXIT_FAILURE;
         }
 
-        const auto scene_info_address_result = view.get_scene_info_address(frame_index);
+        const auto scene_info_address_result = tables.get_scene_info_address(frame_index);
 
         if (!scene_info_address_result.has_value())
         {
@@ -418,9 +443,28 @@ auto run(const std::filesystem::path& base_path) -> int
             return EXIT_FAILURE;
         }
 
+        constexpr double AU = 1.496e11;
+
+        cielim::math::DVec3 sun_position(AU, 0.0f, 0.0f);
+
+        if (const auto result = view.update(instances, camera, sun_position, frame_index); !result.has_value())
+        {
+            fatal_error(&window, result.error().message());
+            return EXIT_FAILURE;
+        }
+
+        const auto view_info_address_result = view.get_view_info_address(frame_index);
+
+        if (!view_info_address_result.has_value())
+        {
+            fatal_error(&window, view_info_address_result.error().message());
+            return EXIT_FAILURE;
+        }
+
         const cielim::render::vk::SceneDataPushConstants push_constants = {
             .geometry_info_address = geometry_info_address_result.value(),
             .scene_info_address = scene_info_address_result.value(),
+            .view_info_address = view_info_address_result.value(),
         };
 
         if (const auto result = cielim::render::vk::Recorder::draw_frame(
@@ -431,7 +475,8 @@ auto run(const std::filesystem::path& base_path) -> int
                 frame_index,
                 vk_render_pipeline,
                 push_constants,
-                mesh_registry
+                mesh_registry,
+                instances
             );
             !result.has_value())
         {

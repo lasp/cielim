@@ -63,6 +63,8 @@ using UVec4 = glm::uvec4;
 using Mat3 = glm::mat3;
 // Float 4x4 matrix
 using Mat4 = glm::mat4;
+// Float 3x4 (3 rows, 4 columns) matrix
+using Mat3x4 = glm::mat4x3;
 
 // Float quaternion
 using Quat = glm::quat;
@@ -145,3 +147,12 @@ using glm::slerp;
 using glm::value_ptr;
 
 } // namespace cielim::math
+
+// Check that GLM types are tightly packed to match Slang types
+
+static_assert(sizeof(cielim::math::Vec3) == sizeof(float) * 3);
+static_assert(alignof(cielim::math::Vec3) == alignof(float));
+static_assert(sizeof(cielim::math::Mat4) == sizeof(float) * 4 * 4);
+static_assert(alignof(cielim::math::Mat4) == alignof(float));
+static_assert(sizeof(cielim::math::Mat3x4) == sizeof(float) * 3 * 4);
+static_assert(alignof(cielim::math::Mat3x4) == alignof(float));

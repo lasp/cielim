@@ -6,13 +6,14 @@
 module;
 
 #include <cstdint>
-#include <string>
+#include <span>
 #include <utility>
 
 #include <volk/volk.h>
 
 export module cielim.render.vk:scene_view;
 
+import cielim.error;
 import cielim.gpu.vk;
 import cielim.math;
 import cielim.result;
@@ -42,56 +43,107 @@ public:
      * @param context The Vulkan context.
      * @param allocator The VMA allocator.
      * @param frames_in_flight The number of frames in flight.
+     * @param init_instance_capacity The initial number of instances the view should hold.
      * @return The scene view on success, error code on failure.
      */
-    static auto
-    create(const gpu::vk::Context& context, const gpu::vk::Allocator& allocator, const uint32_t frames_in_flight)
-        -> Result<SceneView>
+    static auto create(
+        const gpu::vk::Context& context,
+        const gpu::vk::Allocator& allocator,
+        const uint32_t frames_in_flight,
+        const uint32_t init_instance_capacity
+    ) -> Result<SceneView>
     {
         // These flags are needed so that we can fetch buffer contents from shaders with device addresses
         constexpr VkBufferUsageFlags FLAGS
             = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
-        auto scene_info_result = gpu::vk::BufferRing<SceneInfo>::create(context, allocator, frames_in_flight, 1, FLAGS);
+        auto instance_transform_result = gpu::vk::BufferRing<InstanceTransform>::create(
+            context, allocator, frames_in_flight, init_instance_capacity, FLAGS
+        );
 
-        if (!scene_info_result.has_value())
-            return Err(scene_info_result.error().with_trace("failed to create scene view"));
+        if (!instance_transform_result.has_value())
+            return Err(instance_transform_result.error().with_trace("failed to create scene view"));
 
-        return SceneView(std::move(scene_info_result).value());
+        auto view_info_result = gpu::vk::BufferRing<ViewInfo>::create(context, allocator, frames_in_flight, 1, FLAGS);
+
+        if (!view_info_result.has_value())
+            return Err(view_info_result.error().with_trace("failed to create scene view"));
+
+        return SceneView(std::move(instance_transform_result).value(), std::move(view_info_result).value());
     }
 
     /**
-     * @brief Updates the view's camera info in its buffers from a camera.
+     * @brief Updates the view's info in its buffers from a list of instances and a camera.
      * @details This should only be called after waiting on the frame index's frame counter slot.
+     * @param instances The list of instances this view should render.
      * @param camera The camera from which to update.
      * @param sun_pos The position of the sun in the scene inertial frame.
      * @param frame_index The current frame index.
      * @return Void on success, error code on failure.
      */
-    auto update(const snapshot::Camera& camera, const math::Vec3& sun_pos, const uint32_t frame_index) const
-        -> Result<void>
+    auto update(
+        const std::span<const snapshot::Instance> instances,
+        const snapshot::Camera& camera,
+        const math::DVec3& sun_pos,
+        const uint32_t frame_index
+    ) const -> Result<void>
     {
-        const math::Mat4 view_projection = camera.get_view_projection_matrix();
+        /* TODO: This will error if there are more instances than instance_transforms_ was initially size for. This will
+         * be resolved later with auto buffer resizing. */
+        for (uint32_t i = 0; const auto& instance : instances)
+        {
+            const auto t_mat = math::translate(math::Mat4(1.0f), camera.get_relative_position(instance.position));
+            const auto r_mat = math::mat4_cast(instance.orientation);
+            const auto s_mat = math::scale(math::Mat4(1.0f), instance.scale);
 
-        const SceneInfo scene_info = {
-            .view_projection = view_projection,
-            .sun_position = sun_pos,
+            const math::Mat4 model_matrix = t_mat * r_mat * s_mat;
+
+            const InstanceTransform instance_transform = {
+                .object_to_world = math::Mat3x4(model_matrix),
+                .world_to_object = math::Mat3x4(math::inverse(model_matrix)),
+            };
+
+            if (const auto result = this->instance_transforms_.write(frame_index, i, instance_transform);
+                !result.has_value())
+                return Err(result.error().with_trace("failed to update scene view"));
+
+            i++;
+        }
+
+        const auto address_result = this->instance_transforms_.get_address(frame_index);
+
+        if (!address_result.has_value())
+            return Err(address_result.error().with_trace("failed to update scene view"));
+
+        const math::Mat4 view_rotation = camera.get_view_rotation_matrix();
+        const math::Mat4 projection = camera.get_projection_matrix();
+
+        const ViewInfo view_info = {
+            .instance_transforms_address = address_result.value(),
+            .view_projection = projection * view_rotation,
+            .sun_position = camera.get_relative_position(sun_pos),
         };
 
-        if (const auto result = this->scene_info_.write(frame_index, 0, scene_info); !result.has_value())
+        if (const auto result = this->view_info_.write(frame_index, 0, view_info); !result.has_value())
             return Err(result.error().with_trace("failed to update scene view"));
 
         return {};
     }
 
-    auto get_scene_info_address(const uint32_t frame_index) const -> Result<VkDeviceAddress>
-    { return this->scene_info_.get_address(frame_index); }
+    auto get_view_info_address(const uint32_t frame_index) const -> Result<VkDeviceAddress>
+    { return this->view_info_.get_address(frame_index); }
 
 private:
-    explicit SceneView(gpu::vk::BufferRing<SceneInfo>&& scene_info) : scene_info_(std::move(scene_info)) {}
+    SceneView(gpu::vk::BufferRing<InstanceTransform>&& instance_transforms, gpu::vk::BufferRing<ViewInfo>&& view_info) :
+        instance_transforms_(std::move(instance_transforms)), view_info_(std::move(view_info))
+    {
+    }
 
-    // The list of scene info buffers for each frame in flight
-    gpu::vk::BufferRing<SceneInfo> scene_info_;
+    // The list of instance transform matrices
+    gpu::vk::BufferRing<InstanceTransform> instance_transforms_;
+
+    // The list of view info buffers for each frame in flight
+    gpu::vk::BufferRing<ViewInfo> view_info_;
 };
 
 } // namespace cielim::render::vk

@@ -25,13 +25,13 @@ public:
      * @brief Sets the absolute position relative to the global inertial frame.
      * @param new_position The new position vector.
      */
-    auto set_position(const math::DVec3& new_position) -> void { this->world_position_ = new_position; }
+    auto set_position(const math::DVec3& new_position) -> void { this->position_ = new_position; }
 
     /**
      * @brief Offsets the position in the global inertial frame.
      * @param delta_position The change in position by which to move.
      */
-    auto move(const math::DVec3& delta_position) -> void { this->world_position_ += delta_position; }
+    auto move(const math::DVec3& delta_position) -> void { this->position_ += delta_position; }
 
     /**
      * @brief Sets the absolute orientation relative to the global inertial frame.
@@ -141,16 +141,15 @@ public:
      */
     auto set_near_plane(const float distance) -> void { this->near_plane_distance_ = distance; }
 
-    [[nodiscard]] auto get_view_matrix() const -> math::Mat4
+    [[nodiscard]] auto get_view_rotation_matrix() const -> math::Mat4
     {
-        const auto inverse_position_32 = static_cast<math::Vec3>(-this->world_position_);
-        const math::Mat4 translation_matrix = math::translate(math::Mat4(1.0f), inverse_position_32);
-
         const math::Quat inverse_orientation = math::conjugate(this->orientation_);
         const math::Mat4 rotation_matrix = math::mat4_cast(inverse_orientation);
 
-        return rotation_matrix * translation_matrix;
+        return rotation_matrix;
     }
+    [[nodiscard]] auto get_relative_position(const math::DVec3& world_position) const -> math::Vec3
+    { return {world_position - this->position_}; }
     [[nodiscard]] auto get_projection_matrix() const -> math::Mat4
     {
         if (!this->use_aspect_)
@@ -158,9 +157,7 @@ public:
 
         return math::perspective_infinite_reverse_z_aspect(this->aspect_, this->fov_y_, this->near_plane_distance_);
     }
-    [[nodiscard]] auto get_view_projection_matrix() const -> math::Mat4
-    { return this->get_projection_matrix() * this->get_view_matrix(); }
-    [[nodiscard]] auto get_position() const -> math::DVec3 { return this->world_position_; }
+    [[nodiscard]] auto get_position() const -> math::DVec3 { return this->position_; }
     [[nodiscard]] auto get_orientation() const -> math::Quat { return this->orientation_; }
     [[nodiscard]] auto get_look_at() const -> math::Vec3 { return this->looking_at_; }
     [[nodiscard]] auto get_up() const -> math::Vec3 { return this->up_vec_; }
@@ -168,7 +165,7 @@ public:
 
 private:
     // Double precision world coordinates in meters
-    math::DVec3 world_position_ = math::DVec3(0.0, 0.0, 0.0);
+    math::DVec3 position_ = math::DVec3(0.0, 0.0, 0.0);
 
     // Normalized orientation quaternion
     math::Quat orientation_ = math::Quat(1.0f, 0.0f, 0.0f, 0.0f);

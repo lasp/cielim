@@ -8,6 +8,7 @@ module;
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 #include <volk/volk.h>
 #include <vulkan/vk_enum_string_helper.h>
@@ -18,6 +19,7 @@ import cielim.error;
 import cielim.gpu.vk;
 import cielim.handle;
 import cielim.result;
+import cielim.snapshot;
 import cielim.utils;
 import :frame_counter;
 import :frame_resources;
@@ -56,6 +58,7 @@ public:
      * @param render_pipeline The pipeline to be used for rendering.
      * @param scene_data_addresses Push constant struct containing scene data device addresses.
      * @param mesh_registry The mesh registry from which the meshes to be rendered are pulled.
+     * @param instances The list of instances to render.
      * @return Void on success, error code on failure.
      */
     static auto draw_frame(
@@ -66,7 +69,8 @@ public:
         const uint32_t frame_index,
         const Pipeline& render_pipeline,
         const SceneDataPushConstants& scene_data_addresses,
-        const MeshRegistry& mesh_registry
+        const MeshRegistry& mesh_registry,
+        const std::span<const snapshot::Instance> instances
     ) -> Result<void>
     {
         const VkDevice vk_device_handle = context.get_device();
@@ -248,14 +252,31 @@ public:
 
         vkCmdBindIndexBuffer(command_buffer, mesh_registry.get_index_handle(), 0, VK_INDEX_TYPE_UINT32);
 
-        // Draw just the first (and only for now) object in the registry
-
-        const auto first_mesh = mesh_registry.get_mesh({.index = 0});
-
-        if (first_mesh.has_value())
+        /* Render instances with the same mesh with a single draw call; this assumes all instances with a given mesh are
+         * contiguous. Otherwise, each instance will use a single draw call which is inefficient. */
+        for (uint32_t first_instance = 0; first_instance < instances.size();)
         {
-            const MeshInfo mesh = first_mesh.value();
-            vkCmdDrawIndexed(command_buffer, mesh.index_count, 1, mesh.index_offset, mesh.vertex_offset, 0);
+            uint32_t next_mesh_instance = first_instance + 1;
+            while (
+                next_mesh_instance < instances.size()
+                && instances[next_mesh_instance].mesh_handle.index == instances[first_instance].mesh_handle.index
+            )
+                next_mesh_instance++;
+
+            if (const auto mesh = mesh_registry.get_mesh(instances[first_instance].mesh_handle); mesh.has_value())
+            {
+                uint32_t instance_count = next_mesh_instance - first_instance;
+                vkCmdDrawIndexed(
+                    command_buffer,
+                    mesh->index_count,
+                    instance_count,
+                    mesh->index_offset,
+                    mesh->vertex_offset,
+                    first_instance
+                );
+            }
+
+            first_instance = next_mesh_instance;
         }
 
         vkCmdEndRendering(command_buffer);

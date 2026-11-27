@@ -16,21 +16,22 @@ struct VertexOutput
 };
 
 [shader("vertex")]
-VertexOutput VertMain(uint vid : SV_VulkanVertexID)
+VertexOutput VertMain(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID)
 {
     VertexOutput output;
 
     const GeometryInfo geometry = *pc.geometry_info_address;
-    const SceneInfo scene = *pc.scene_info_address;
+    const ViewInfo view = *pc.view_info_address;
+
+    const InstanceTransform instance_transform = view.instance_transforms_address[iid];
 
     Vertex v = geometry.vertex_address[vid];
 
-    // Model space is world space rn because there's no model matrix yet
-    float4 world_pos = float4(v.position, 1.0);
+    float3 world_pos = mul(instance_transform.object_to_world, float4(v.position, 1.0));
 
-    output.sv_position = mul(scene.view_projection, world_pos);
-    output.world_pos = world_pos.xyz;
-    output.normal = v.normal;
+    output.sv_position = mul(view.view_projection, float4(world_pos, 1.0));
+    output.world_pos = world_pos;
+    output.normal = normalize(mul(transpose((float3x3)instance_transform.world_to_object), v.normal));
 
     return output;
 }
@@ -38,7 +39,7 @@ VertexOutput VertMain(uint vid : SV_VulkanVertexID)
 [shader("fragment")]
 float4 FragMain(VertexOutput vert_info) : SV_Target
 {
-    const SceneInfo scene = *pc.scene_info_address;
+    const ViewInfo view = *pc.view_info_address;
 
     float3 n_normal = normalize(vert_info.normal);
 
@@ -53,7 +54,7 @@ float4 FragMain(VertexOutput vert_info) : SV_Target
     if (dot(geo_normal, n_normal) < 0.0f)
         geo_normal = -geo_normal;
 
-    const float3 to_sun = scene.sun_position - vert_info.world_pos;
+    const float3 to_sun = view.sun_position - vert_info.world_pos;
     float3 sun_dir = normalize(to_sun);
 
     const float n_dot_sun_dir = dot(n_normal, sun_dir);
@@ -75,7 +76,7 @@ float4 FragMain(VertexOutput vert_info) : SV_Target
         length(to_sun),
     };
 
-    const float lit = is_occluded(*pc.geometry_info_address, shadow_ray) ? 0.0f : 1.0f;
+    const float lit = is_occluded(*pc.geometry_info_address, *pc.scene_info_address, view, shadow_ray) ? 0.0f : 1.0f;
 
     const float lambert = 0.3183f * n_dot_sun_dir * lit;
 

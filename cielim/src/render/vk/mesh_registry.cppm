@@ -248,18 +248,12 @@ public:
         if (!mesh_address_result.has_value())
             return Err(mesh_address_result.error().with_trace("failed to get mesh list address"));
 
-        const auto mesh_num_result = this->mesh_list_.get_buffer_num_elements(frame_index);
-
-        if (!mesh_num_result.has_value())
-            return Err(mesh_num_result.error().with_trace("failed to get number of meshes in list"));
-
         const GeometryInfo new_geometry_info = {
             .mesh_info_address = mesh_address_result.value(),
             .vertex_address = this->vertex_buffer_.get_address(),
             .index_address = this->index_buffer_.get_address(), // This is zero because indices are not accessed for now
             .bvh_node_address = this->node_buffer_.get_address(),
             .bvh_triangle_address = this->tri_buffer_.get_address(),
-            .mesh_count = mesh_num_result.value(),
         };
 
         if (const auto result = this->geometry_info_.write(frame_index, 0, new_geometry_info); !result.has_value())

@@ -6,3 +6,4 @@
 export module cielim.snapshot;
 
 export import :camera;
+export import :instance;

@@ -67,6 +67,7 @@ target_sources(cielim
             ${CIELIM_CPP_SOURCE}/mesh/elements.cppm
             ${CIELIM_CPP_SOURCE}/mesh/loader.cppm
             ${CIELIM_CPP_SOURCE}/snapshot/camera.cppm
+            ${CIELIM_CPP_SOURCE}/snapshot/instance.cppm
             ${CIELIM_CPP_SOURCE}/utils/file.cppm
             ${CIELIM_CPP_SOURCE}/utils/log.cppm
             ${CIELIM_CPP_SOURCE}/gpu/vk.cppm
@@ -84,6 +85,7 @@ target_sources(cielim
             ${CIELIM_CPP_SOURCE}/render/vk/pipeline.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/push_constants.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/recorder.cppm
+            ${CIELIM_CPP_SOURCE}/render/vk/scene_tables.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/scene_view.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/shader.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/surface.cppm

@@ -12,5 +12,5 @@ public struct SceneDataPushConstants
 {
     public GeometryInfo* geometry_info_address;
     public SceneInfo* scene_info_address;
-    public uint64_t object_info_address; // Unused until object info exists
+    public ViewInfo* view_info_address;
 };

@@ -158,21 +158,25 @@ bool test_occlusion_bvh(
 }
 
 // Gets whether a ray is occluded by any triangle in the geometry
-public bool is_occluded(const GeometryInfo geometry, const Ray ray)
+public bool is_occluded(const GeometryInfo geometry, const SceneInfo scene, const ViewInfo view, const Ray ray)
 {
-    const float3 inv_direction = safe_rcp(ray.direction);
-
-    // Loop over all meshes in the geometry
-    for (uint i = 0; i < geometry.mesh_count; i++)
+    for (uint i = 0; i < scene.instance_count; i++)
     {
-        const MeshInfo mesh = geometry.mesh_info_address[i];
+        const InstanceInfo instance = scene.instances_address[i];
+        const InstanceTransform instance_transform = view.instance_transforms_address[i];
+
+        const MeshInfo mesh = geometry.mesh_info_address[instance.mesh_index];
+
+        // Transform the ray into object space
+        const float3 object_space_origin = mul(instance_transform.world_to_object, float4(ray.origin, 1.0));
+        const float3 object_space_direction = mul(instance_transform.world_to_object, float4(ray.direction, 0.0));
 
         if (test_occlusion_bvh(
                 geometry.bvh_node_address + mesh.node_offset,
                 geometry.bvh_triangle_address + mesh.tri_offset,
-                ray.origin,
-                ray.direction,
-                inv_direction,
+                object_space_origin,
+                object_space_direction,
+                safe_rcp(object_space_direction),
                 ray.t_min,
                 ray.t_max
             ))
