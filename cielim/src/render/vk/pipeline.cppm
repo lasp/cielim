@@ -1,9 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: A pipeline is an immutable object dictating the parameters for fixed pipeline stages such as rasterization
- * and enumerates all of the programmable shader stages to be run. A pipeline must exist for every unique combination
- * of shader stages. */
+// Purpose: The render pipeline and the shader stages from which it is built.
 
 module;
 
@@ -26,61 +24,64 @@ import cielim.utils;
 import :shader;
 import :swapchain;
 
-export namespace cielim::render::vk
-{
+export namespace cielim::render::vk {
 
-struct ShaderStage
-{
+/// A single programmable shader stage of a pipeline.
+struct ShaderStage {
+    /// The pipeline stage the shader runs in.
     VkShaderStageFlagBits stage_flag;
+    /// The shader module containing the stage's entry point.
     const Shader& shader_module;
+    /// The name of the shader's entry point function.
     std::string entry_point;
 };
 
-class Pipeline
-{
+/// An immutable object dictating the parameters for fixed pipeline stages such as rasterization that also enumerates
+/// all of the programmable shader stages to be run.
+///
+/// A pipeline must exist for every unique combination of shader stages.
+class Pipeline {
 public:
-    // Delete copy constructors
-
+    // Delete copy constructors.
     Pipeline(const Pipeline&) = delete;
     auto operator=(const Pipeline&) -> Pipeline& = delete;
 
-    // Use default move constructor, delete move assignment
-
+    // Use default move constructor and delete move assignment.
     Pipeline(Pipeline&&) = default;
     auto operator=(Pipeline&&) -> Pipeline& = delete;
 
-    ~Pipeline()
-    {
-        if (pipeline_layout_)
+    ~Pipeline() {
+        if (pipeline_layout_) {
             vkDestroyPipelineLayout(this->vk_device_handle_, pipeline_layout_.get(), nullptr);
+        }
 
-        if (pipeline_)
+        if (pipeline_) {
             vkDestroyPipeline(this->vk_device_handle_, pipeline_.get(), nullptr);
+        }
     }
 
-    /**
-     * @brief Creates the Vulkan pipeline object.
-     * @details Vulkan pipelines are immutable, so changing any of its state requires creating a new pipeline.
-     * @param context The Vulkan context.
-     * @param swapchain The swapchain the pipeline should render to.
-     * @param stages List of shader stages to include in the pipeline.
-     * @param push_stages Shader stages that should receive push constants.
-     * @param push_size Size in bytes of the push constants that shaders should receive.
-     * @return The pipeline on success, error code on failure
-     */
+    /// Creates the Vulkan pipeline object.
+    ///
+    /// Vulkan pipelines are immutable, so changing any of its state requires creating a new pipeline.
+    ///
+    /// @param context The Vulkan context.
+    /// @param swapchain The swapchain the pipeline should render to.
+    /// @param stages List of shader stages to include in the pipeline.
+    /// @param push_stages Shader stages that should receive push constants.
+    /// @param push_size Size in bytes of the push constants that shaders should receive.
+    /// @return A `Pipeline` object on success or an error on failure.
     static auto create(
         const gpu::vk::Context& context,
         const Swapchain& swapchain,
         const std::span<const ShaderStage> stages,
         const VkShaderStageFlags push_stages,
         const uint32_t push_size
-    ) -> Result<Pipeline>
-    {
+    ) -> Result<Pipeline> {
         Pipeline pipeline;
 
-        pipeline.vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle
+        pipeline.vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle.
 
-        // Specify shader uniform data layout
+        // Specify shader uniform data layout.
 
         pipeline.push_stages_ = push_stages;
 
@@ -99,8 +100,7 @@ public:
         if (const auto result = vkCreatePipelineLayout(
                 pipeline.vk_device_handle_, &layout_create_info, nullptr, pipeline.pipeline_layout_.put()
             );
-            result != VK_SUCCESS)
-        {
+            result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkPipelineError::LayoutCreateError),
@@ -109,14 +109,13 @@ public:
             );
         }
 
-        // Collect all of the shader stage info structs
+        // Collect all of the shader stage info structs.
 
         std::vector<VkPipelineShaderStageCreateInfo> shader_stages;
 
         shader_stages.reserve(stages.size());
 
-        for (const auto& [stage_flag, shader_module, entry_point] : stages)
-        {
+        for (const auto& [stage_flag, shader_module, entry_point] : stages) {
             shader_stages.emplace_back(
                 VkPipelineShaderStageCreateInfo{
                     .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -127,9 +126,9 @@ public:
             );
         }
 
-        // Setup and create rendering pipeline and stages
+        // Set up and create rendering pipeline and stages.
 
-        // Empty for now because of shader hard-coding vertex buffer
+        // This is empty for now because the shader pulls vertices from the vertex buffer itself.
         VkPipelineVertexInputStateCreateInfo vertex_input_state = {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         };
@@ -217,8 +216,7 @@ public:
         if (const auto result = vkCreateGraphicsPipelines(
                 pipeline.vk_device_handle_, nullptr, 1, &pipeline_info, nullptr, pipeline.pipeline_.put()
             );
-            result != VK_SUCCESS)
-        {
+            result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkPipelineError::PipelineCreateError),
@@ -232,23 +230,33 @@ public:
         return pipeline;
     }
 
-    [[nodiscard]] auto get_push_stages() const -> VkShaderStageFlags { return this->push_stages_; }
-    [[nodiscard]] auto get_layout() const -> VkPipelineLayout { return this->pipeline_layout_.get(); }
-    [[nodiscard]] auto get_handle() const -> VkPipeline { return this->pipeline_.get(); }
+    /// Returns the shader stages that receive push constants.
+    [[nodiscard]] auto get_push_stages() const -> VkShaderStageFlags {
+        return this->push_stages_;
+    }
+
+    /// Returns the pipeline layout handle.
+    [[nodiscard]] auto get_layout() const -> VkPipelineLayout {
+        return this->pipeline_layout_.get();
+    }
+
+    /// Returns the pipeline handle.
+    [[nodiscard]] auto get_handle() const -> VkPipeline {
+        return this->pipeline_.get();
+    }
 
 private:
     Pipeline() = default;
 
-    // Non-owning handle for the Vulkan logical device
+    /// Non-owning handle for the Vulkan logical device.
     VkDevice vk_device_handle_ = nullptr;
 
-    // The shader stages that should receive push constants
+    /// The shader stages that should receive push constants.
     VkShaderStageFlags push_stages_ = 0;
 
-    // Vulkan pipeline layout (assumed unique per pipeline for now, may not be the case later)
+    /// Vulkan pipeline layout (assumed unique per pipeline for now, may not be the case later).
     UniqueHandle<VkPipelineLayout> pipeline_layout_;
-
-    // Vulkan render pipeline
+    /// Vulkan render pipeline.
     UniqueHandle<VkPipeline> pipeline_;
 };
 

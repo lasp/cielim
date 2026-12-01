@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: Groups several coupled frame resources into a single class. */
+// Purpose: The per-frame rendering resources.
 
 module;
 
@@ -19,63 +19,57 @@ import cielim.gpu.vk;
 import cielim.helpers;
 import cielim.result;
 
-export namespace cielim::render::vk
-{
+export namespace cielim::render::vk {
 
-class FrameResources
-{
+/// Groups several coupled frame resources into a single class.
+class FrameResources {
 public:
-    // Delete copy constructors
-
+    // Delete copy constructors.
     FrameResources(const FrameResources&) = delete;
     auto operator=(const FrameResources&) -> FrameResources& = delete;
 
-    // Use default move constructor, delete move assignment
-
+    // Use default move constructor and delete move assignment.
     FrameResources(FrameResources&&) = default;
     auto operator=(FrameResources&&) -> FrameResources& = delete;
 
-    ~FrameResources()
-    {
-        // Destroying command pool destroys associated command buffers as well
-        for (const auto& pool : this->command_pools_)
-        {
-            if (pool != nullptr)
+    ~FrameResources() {
+        // Destroying a command pool destroys its associated command buffers as well.
+        for (const auto& pool : this->command_pools_) {
+            if (pool != nullptr) {
                 vkDestroyCommandPool(this->vk_device_handle_, pool, nullptr);
+            }
         }
 
-        for (const auto& semaphore : this->image_acquire_semaphores_)
-        {
-            if (semaphore != nullptr)
+        for (const auto& semaphore : this->image_acquire_semaphores_) {
+            if (semaphore != nullptr) {
                 vkDestroySemaphore(this->vk_device_handle_, semaphore, nullptr);
+            }
         }
     }
 
-    /**
-     * @brief Creates various frame resources for rendering.
-     * @param context The Vulkan context.
-     * @param triple_buffer Whether rendering should be triple buffered. If not, it will be double buffered.
-     * @return The frame resources on success, error code on failure.
-     */
-    static auto create(const gpu::vk::Context& context, const bool triple_buffer) -> Result<FrameResources>
-    {
+    /// Creates various frame resources for rendering.
+    ///
+    /// @param context The Vulkan context.
+    /// @param triple_buffer Whether rendering should be triple buffered. If not, it will be double buffered.
+    /// @return A `FrameResources` object on success or an error on failure.
+    static auto create(const gpu::vk::Context& context, const bool triple_buffer) -> Result<FrameResources> {
         FrameResources frame_resources;
 
-        frame_resources.vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle
+        frame_resources.vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle.
 
-        // Default to double-buffering
+        // Default to double-buffering.
         frame_resources.frames_in_flight_ = 2;
 
-        if (triple_buffer)
+        if (triple_buffer) {
             frame_resources.frames_in_flight_ = 3;
+        }
 
-        // Create command pools and command buffers
+        // Create command pools and command buffers.
 
         frame_resources.command_pools_.resize(frame_resources.frames_in_flight_);
         frame_resources.command_buffers_.resize(frame_resources.frames_in_flight_);
 
-        for (uint32_t i = 0; i < frame_resources.frames_in_flight_; i++)
-        {
+        for (uint32_t i = 0; i < frame_resources.frames_in_flight_; i++) {
             VkCommandPoolCreateInfo command_pool_create_info = {
                 .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
                 .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
@@ -88,8 +82,7 @@ public:
                     nullptr,
                     &frame_resources.command_pools_[i]
                 );
-                result != VK_SUCCESS)
-            {
+                result != VK_SUCCESS) {
                 return Err(
                     error::DetailedError{
                         .errc = make_error_code(error::VkResourcesError::CommandPoolCreateError),
@@ -110,8 +103,7 @@ public:
                     &command_buffer_allocate_info,
                     &frame_resources.command_buffers_[i]
                 );
-                result != VK_SUCCESS)
-            {
+                result != VK_SUCCESS) {
                 return Err(
                     error::DetailedError{
                         .errc = make_error_code(error::VkResourcesError::CommandBufferCreateError),
@@ -121,7 +113,7 @@ public:
             }
         }
 
-        // Create image acquire semaphores
+        // Create image acquire semaphores.
 
         constexpr VkSemaphoreCreateInfo BINARY_SEMAPHORE_INFO = {
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
@@ -129,12 +121,10 @@ public:
 
         frame_resources.image_acquire_semaphores_.resize(frame_resources.frames_in_flight_);
 
-        for (auto& semaphore : frame_resources.image_acquire_semaphores_)
-        {
+        for (auto& semaphore : frame_resources.image_acquire_semaphores_) {
             if (const auto result
                 = vkCreateSemaphore(frame_resources.vk_device_handle_, &BINARY_SEMAPHORE_INFO, nullptr, &semaphore);
-                result != VK_SUCCESS)
-            {
+                result != VK_SUCCESS) {
                 return Err(
                     error::DetailedError{
                         .errc = make_error_code(error::VkResourcesError::SemaphoreCreateError),
@@ -147,30 +137,47 @@ public:
         return frame_resources;
     }
 
-    [[nodiscard]] auto get_frames_in_flight() const -> uint32_t { return this->frames_in_flight_; }
-    auto get_command_pool(const uint32_t index) const -> Result<VkCommandPool>
-    { return try_at(this->command_pools_, index); }
-    auto get_command_buffer(const uint32_t index) const -> Result<VkCommandBuffer>
-    { return try_at(this->command_buffers_, index); }
-    auto get_semaphore(const uint32_t index) const -> Result<VkSemaphore>
-    { return try_at(this->image_acquire_semaphores_, index); }
+    /// Returns the number of frames in flight.
+    [[nodiscard]] auto get_frames_in_flight() const -> uint32_t {
+        return this->frames_in_flight_;
+    }
+
+    /// Returns the command pool for a frame.
+    ///
+    /// @param index The frame index.
+    auto get_command_pool(const uint32_t index) const -> Result<VkCommandPool> {
+        return try_at(this->command_pools_, index);
+    }
+
+    /// Returns the command buffer for a frame.
+    ///
+    /// @param index The frame index.
+    auto get_command_buffer(const uint32_t index) const -> Result<VkCommandBuffer> {
+        return try_at(this->command_buffers_, index);
+    }
+
+    /// Returns the image acquire semaphore for a frame.
+    ///
+    /// @param index The frame index.
+    auto get_semaphore(const uint32_t index) const -> Result<VkSemaphore> {
+        return try_at(this->image_acquire_semaphores_, index);
+    }
 
 private:
     FrameResources() = default;
 
-    // Non-owning handle for the Vulkan logical device
+    /// Non-owning handle for the Vulkan logical device.
     VkDevice vk_device_handle_ = nullptr;
 
-    // The number of frames to render and present at one time; 2 = double-buffering, 3 = triple-buffering
+    /// The number of frames to render and present at one time where 2 is double-buffering and 3 is triple-buffering.
     uint32_t frames_in_flight_ = 0;
 
-    // List of GPU command pools to allocate, count should equal (frames in flight x recording threads)
+    /// List of GPU command pools to allocate whose count should equal (frames in flight x recording threads).
     std::vector<VkCommandPool> command_pools_;
-
-    // List of GPU command buffers, one-to-one with command pools for now
+    /// List of GPU command buffers, one-to-one with command pools for now.
     std::vector<VkCommandBuffer> command_buffers_;
-
-    // List of semaphores used to signal when a swapchain image can be acquired, count should equal frames in flight
+    /// List of semaphores used to signal when a swapchain image can be acquired whose count should equal frames in
+    /// flight.
     std::vector<VkSemaphore> image_acquire_semaphores_;
 };
 

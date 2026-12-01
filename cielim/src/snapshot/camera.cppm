@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: The camera navigates the scene and has view and projection matrices. The camera (view) space coordinate
- * system is right-handed Z-up. */
+// Purpose: The snapshot camera.
 
 module;
 
@@ -15,171 +14,191 @@ import cielim.math;
 
 constexpr float DEFAULT_FOV = cielim::math::radians(90.0f);
 
-export namespace cielim::snapshot
-{
+export namespace cielim::snapshot {
 
-class Camera
-{
+/// Navigates the scene and provides view and projection matrices.
+///
+/// Camera (view) space is right-handed and Z-up.
+class Camera {
 public:
-    /**
-     * @brief Sets the absolute position relative to the global inertial frame.
-     * @param new_position The new position vector.
-     */
-    auto set_position(const math::DVec3& new_position) -> void { this->position_ = new_position; }
+    /// Sets the absolute position in the global inertial frame in meters.
+    auto set_position(const math::DVec3& new_position) -> void {
+        this->position_ = new_position;
+    }
 
-    /**
-     * @brief Offsets the position in the global inertial frame.
-     * @param delta_position The change in position by which to move.
-     */
-    auto move(const math::DVec3& delta_position) -> void { this->position_ += delta_position; }
+    /// Offsets the position in the global inertial frame by `delta_position` in meters.
+    auto move(const math::DVec3& delta_position) -> void {
+        this->position_ += delta_position;
+    }
 
-    /**
-     * @brief Sets the absolute orientation relative to the global inertial frame.
-     * @param new_orientation The new orientation as a quaternion.
-     */
-    auto set_orientation(const math::Quat& new_orientation) -> void
-    {
+    /// Sets the absolute orientation relative to the global inertial frame.
+    ///
+    /// The quaternion is normalized before use, so `new_orientation` need not be a unit quaternion.
+    auto set_orientation(const math::Quat& new_orientation) -> void {
+        // Normalize the input as orientation should have unit magnitude.
         this->orientation_ = math::normalize(new_orientation);
 
-        // Apply the new absolute orientation to the default look_at and up vectors
-
+        // Apply the new absolute orientation to the default look-at and up vectors.
         this->looking_at_ = math::normalize(this->orientation_ * math::Vec3(0.0f, 1.0f, 0.0f));
         this->up_vec_ = math::normalize(this->orientation_ * math::Vec3(0.0f, 0.0f, 1.0f));
     }
 
-    /**
-     * @brief Sets the absolute orientation relative to the global inertial frame.
-     * @param new_yaw The new yaw in radians.
-     * @param new_pitch The new pitch in radians.
-     * @param new_roll The new roll in radians.
-     */
-    auto set_orientation(const float new_yaw, const float new_pitch, const float new_roll) -> void
-    {
-        // Convert euler angles to quaternions and combine
-
+    /// Sets the absolute orientation relative to the global inertial frame from Euler angles.
+    ///
+    /// The rotations are composed as `yaw * pitch * roll`.
+    ///
+    /// @param new_yaw Rotation about +Z in radians.
+    /// @param new_pitch Rotation about +X in radians.
+    /// @param new_roll Rotation about +Y in radians.
+    auto set_orientation(const float new_yaw, const float new_pitch, const float new_roll) -> void {
+        // Convert the Euler angles to quaternions and combine them.
         const math::Quat new_yaw_q = math::angleAxis(new_yaw, math::Vec3(0, 0, 1));
         const math::Quat new_pitch_q = math::angleAxis(new_pitch, math::Vec3(1, 0, 0));
         const math::Quat new_roll_q = math::angleAxis(new_roll, math::Vec3(0, 1, 0));
-
         const math::Quat new_orientation = new_yaw_q * new_pitch_q * new_roll_q;
 
+        // Normalize as orientation should have a unit magnitude.
         this->orientation_ = math::normalize(new_orientation);
 
-        // Apply the new absolute orientation to the default look_at and up vectors
-
+        // Apply the new absolute orientation to the default look-at and up vectors.
         this->looking_at_ = math::normalize(this->orientation_ * math::Vec3(0.0f, 1.0f, 0.0f));
         this->up_vec_ = math::normalize(this->orientation_ * math::Vec3(0.0f, 0.0f, 1.0f));
     }
 
-    /**
-     * @brief Sets the orientation relative to the camera's local frame.
-     * @param delta_orientation The change in orientation by which to rotate.
-     */
-    auto rotate(const math::Quat& delta_orientation) -> void
-    {
-        // Delta gets multiplied on the right side for it to be a relative rotation
+    /// Rotates the camera relative to its own local frame.
+    ///
+    /// The quaternion is normalized before use, so `delta_orientation` need not be a unit quaternion.
+    auto rotate(const math::Quat& delta_orientation) -> void {
+        // The delta is multiplied on the right so that it is a relative rotation.
         this->orientation_ = math::normalize(this->orientation_ * math::normalize(delta_orientation));
 
-        // Apply the new absolute orientation to the default look_at and up vectors
-
+        // Apply the new absolute orientation to the default look-at and up vectors.
         this->looking_at_ = math::normalize(this->orientation_ * math::Vec3(0.0f, 1.0f, 0.0f));
         this->up_vec_ = math::normalize(this->orientation_ * math::Vec3(0.0f, 0.0f, 1.0f));
     }
 
-    /**
-     * @brief Sets the orientation relative to the camera's local frame.
-     * @param delta_yaw The change in yaw in radians by which to rotate.
-     * @param delta_pitch The change in pitch in radians by which to rotate.
-     * @param delta_roll The change in roll in radians by which to rotate.
-     */
-    auto rotate(const float delta_yaw, const float delta_pitch, const float delta_roll) -> void
-    {
-        // Convert euler angles to quaternions and combine
-
+    /// Rotates the camera relative to its own local frame by Euler angles.
+    ///
+    /// The rotations are composed as `yaw * pitch * roll`.
+    ///
+    /// @param delta_yaw Rotation about +Z in radians.
+    /// @param delta_pitch Rotation about +X in radians.
+    /// @param delta_roll Rotation about +Y in radians.
+    auto rotate(const float delta_yaw, const float delta_pitch, const float delta_roll) -> void {
+        // Convert the Euler angles to quaternions and combine them.
         const math::Quat delta_yaw_q = math::angleAxis(delta_yaw, math::Vec3(0, 0, 1));
         const math::Quat delta_pitch_q = math::angleAxis(delta_pitch, math::Vec3(1, 0, 0));
         const math::Quat delta_roll_q = math::angleAxis(delta_roll, math::Vec3(0, 1, 0));
-
         const math::Quat delta_orientation = delta_yaw_q * delta_pitch_q * delta_roll_q;
 
-        // Delta gets multiplied on the right side for it to be a relative rotation
+        // The delta is multiplied on the right so that it is a relative rotation.
         this->orientation_ = math::normalize(this->orientation_ * math::normalize(delta_orientation));
 
-        // Apply the new absolute orientation to the default look_at and up vectors
-
+        // Apply the new absolute orientation to the default look-at and up vectors.
         this->looking_at_ = math::normalize(this->orientation_ * math::Vec3(0.0f, 1.0f, 0.0f));
         this->up_vec_ = math::normalize(this->orientation_ * math::Vec3(0.0f, 0.0f, 1.0f));
     }
 
-    /**
-     * @brief Sets the field of view of the camera.
-     * @param fov_x The horizontal fov.
-     * @param fov_y The vertical fov.
-     */
-    auto set_fov(const float fov_x, const float fov_y) -> void
-    {
+    /// Sets independent horizontal and vertical fields of view in radians.
+    ///
+    /// This turns off the aspect ratio, so the projection uses both angles as given.
+    auto set_fov(const float fov_x, const float fov_y) -> void {
         this->fov_x_ = fov_x;
         this->fov_y_ = fov_y;
         this->use_aspect_ = false;
     }
 
-    /**
-     * @brief Sets the field of view of the camera.
-     * @param fov The field of view.
-     * @param aspect The aspect ratio (width to height).
-     */
-    auto set_fov_aspect(const float fov, const float aspect) -> void
-    {
+    /// Sets the field of view from a vertical angle and an aspect ratio.
+    ///
+    /// The horizontal field of view is derived from the aspect ratio.
+    ///
+    /// @param fov Vertical field of view in radians.
+    /// @param aspect Width-to-height aspect ratio.
+    auto set_fov_aspect(const float fov, const float aspect) -> void {
         this->fov_y_ = fov;
         this->aspect_ = aspect;
         this->use_aspect_ = true;
     }
 
-    /**
-     * @brief Sets the distance of the near clipping plane from the camera.
-     * @param distance The near plane distance in meters.
-     */
-    auto set_near_plane(const float distance) -> void { this->near_plane_distance_ = distance; }
+    /// Sets the distance from the camera to the near clipping plane in meters.
+    auto set_near_plane(const float distance) -> void {
+        this->near_plane_distance_ = distance;
+    }
 
-    [[nodiscard]] auto get_view_rotation_matrix() const -> math::Mat4
-    {
+    /// Returns the view matrix that takes camera-relative world space to view space.
+    ///
+    /// There is no translation component as camera-relative world space is centered on the camera.
+    [[nodiscard]] auto get_view_rotation_matrix() const -> math::Mat4 {
         const math::Quat inverse_orientation = math::conjugate(this->orientation_);
         const math::Mat4 rotation_matrix = math::mat4_cast(inverse_orientation);
 
         return rotation_matrix;
     }
-    [[nodiscard]] auto get_relative_position(const math::DVec3& world_position) const -> math::Vec3
-    { return {world_position - this->position_}; }
-    [[nodiscard]] auto get_projection_matrix() const -> math::Mat4
-    {
-        if (!this->use_aspect_)
-            return math::perspective_infinite_reverse_z(this->fov_x_, this->fov_y_, this->near_plane_distance_);
 
+    /// Returns `world_position` in camera-relative world space.
+    ///
+    /// The subtraction is done in double precision before narrowing to float to maintain precision even far from the
+    /// global origin.
+    [[nodiscard]] auto get_relative_position(const math::DVec3& world_position) const -> math::Vec3 {
+        return {world_position - this->position_};
+    }
+
+    /// Returns the infinite reverse-Z perspective projection matrix for the camera's perspective.
+    ///
+    /// Uses aspect ratio and vertical fov if it was set with `set_fov_aspect` or both fov otherwise.
+    [[nodiscard]] auto get_projection_matrix() const -> math::Mat4 {
+        if (!this->use_aspect_) {
+            return math::perspective_infinite_reverse_z(this->fov_x_, this->fov_y_, this->near_plane_distance_);
+        }
         return math::perspective_infinite_reverse_z_aspect(this->aspect_, this->fov_y_, this->near_plane_distance_);
     }
-    [[nodiscard]] auto get_position() const -> math::DVec3 { return this->position_; }
-    [[nodiscard]] auto get_orientation() const -> math::Quat { return this->orientation_; }
-    [[nodiscard]] auto get_look_at() const -> math::Vec3 { return this->looking_at_; }
-    [[nodiscard]] auto get_up() const -> math::Vec3 { return this->up_vec_; }
-    [[nodiscard]] auto get_fov() const -> std::pair<float, float> { return std::make_pair(this->fov_x_, this->fov_y_); }
+
+    /// Returns the absolute position in the global inertial frame in meters.
+    [[nodiscard]] auto get_position() const -> math::DVec3 {
+        return this->position_;
+    }
+
+    /// Returns the normalized orientation in the global inertial frame.
+    [[nodiscard]] auto get_orientation() const -> math::Quat {
+        return this->orientation_;
+    }
+
+    /// Returns the normalized direction the camera is looking.
+    [[nodiscard]] auto get_look_at() const -> math::Vec3 {
+        return this->looking_at_;
+    }
+
+    /// Returns the normalized up direction.
+    [[nodiscard]] auto get_up() const -> math::Vec3 {
+        return this->up_vec_;
+    }
+
+    /// Returns the horizontal and vertical fov in radians.
+    ///
+    /// The horizontal fov is stale if `set_fov_aspect` was used to set the camera's fov.
+    [[nodiscard]] auto get_fov() const -> std::pair<float, float> {
+        return std::make_pair(this->fov_x_, this->fov_y_);
+    }
 
 private:
-    // Double precision world coordinates in meters
+    /// Position in the global inertial frame in meters.
     math::DVec3 position_ = math::DVec3(0.0, 0.0, 0.0);
-
-    // Normalized orientation quaternion
+    /// Normalized orientation in the global inertial frame.
     math::Quat orientation_ = math::Quat(1.0f, 0.0f, 0.0f, 0.0f);
-
-    // Normalized direction vector for where the camera is looking at
+    /// Normalized direction the camera is looking.
     math::Vec3 looking_at_ = math::Vec3(0.0f, 1.0f, 0.0f);
-
-    // Normalized direction vector for which direction is up
+    /// Normalized up direction.
     math::Vec3 up_vec_ = math::Vec3(0.0f, 0.0f, 1.0f);
 
+    /// Horizontal field of view in radians, used only when `use_aspect_` is false.
     float fov_x_ = DEFAULT_FOV;
+    /// Vertical field of view in radians.
     float fov_y_ = DEFAULT_FOV;
+    /// Width-to-height aspect ratio, used only when `use_aspect_` is true.
     float aspect_ = 1.0f;
+    /// Whether the projection derives the horizontal field of view from `aspect_`.
     bool use_aspect_ = true;
+    /// Distance from the camera to the near clipping plane in meters.
     float near_plane_distance_ = 0.0f;
 };
 

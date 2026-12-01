@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: A frame counter tracks GPU frame-completion pacing for one output stream via a timeline semaphore. It should
- * be used to find out when it is safe to reuse a GPU resource. */
+// Purpose: The frame counter.
 
 module;
 
@@ -19,38 +18,35 @@ import cielim.gpu.vk;
 import cielim.handle;
 import cielim.result;
 
-export namespace cielim::render::vk
-{
+export namespace cielim::render::vk {
 
-class FrameCounter
-{
+/// Tracks GPU frame-completion pacing for one output stream via a timeline semaphore.
+///
+/// It should be used to find out when it is safe to reuse a GPU resource.
+class FrameCounter {
 public:
-    // Delete copy constructors
-
+    // Delete copy constructors.
     FrameCounter(const FrameCounter&) = delete;
     auto operator=(const FrameCounter&) -> FrameCounter& = delete;
 
-    // Use default move constructor, delete move assignment
-
+    // Use default move constructor and delete move assignment.
     FrameCounter(FrameCounter&&) = default;
     auto operator=(FrameCounter&&) -> FrameCounter& = delete;
 
-    ~FrameCounter()
-    {
-        if (this->timeline_semaphore_)
+    ~FrameCounter() {
+        if (this->timeline_semaphore_) {
             vkDestroySemaphore(this->vk_device_handle_, this->timeline_semaphore_.get(), nullptr);
+        }
     }
 
-    /**
-     * @brief Creates the frame counter.
-     * @param context The Vulkan context.
-     * @return The frame counter on success, error code on failure.
-     */
-    static auto create(const gpu::vk::Context& context) -> Result<FrameCounter>
-    {
+    /// Creates the frame counter.
+    ///
+    /// @param context The Vulkan context.
+    /// @return A `FrameCounter` object on success or an error on failure.
+    static auto create(const gpu::vk::Context& context) -> Result<FrameCounter> {
         FrameCounter frame_counter;
 
-        frame_counter.vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle
+        frame_counter.vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle.
 
         VkSemaphoreTypeCreateInfo timeline_semaphore_type_info = {
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
@@ -69,8 +65,7 @@ public:
                 nullptr,
                 frame_counter.timeline_semaphore_.put()
             );
-            result != VK_SUCCESS)
-        {
+            result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkResourcesError::SemaphoreCreateError),
@@ -82,16 +77,16 @@ public:
         return frame_counter;
     }
 
-    /**
-     * @brief Waits for the value signaled by the frame `pool_size` slots back.
-     * @details Does nothing if fewer than `pool_size` frames have been submitted.
-     * @param pool_size The number of slots in the resource pool asking to reuse a slot.
-     * @return Void on success, error code on failure.
-     */
-    auto wait_for_slot(const uint32_t pool_size) const -> Result<void>
-    {
-        if (this->frame_counter_ < pool_size)
-            return {}; // Nothing has used this slot yet
+    /// Waits for the value signaled by the frame `pool_size` slots back.
+    ///
+    /// Does nothing if fewer than `pool_size` frames have been submitted.
+    ///
+    /// @param pool_size The number of slots in the resource pool asking to reuse a slot.
+    /// @return Void on success or an error code otherwise.
+    auto wait_for_slot(const uint32_t pool_size) const -> Result<void> {
+        if (this->frame_counter_ < pool_size) {
+            return {}; // Nothing has used this slot yet.
+        }
 
         VkSemaphore timeline_semaphore_handle = this->timeline_semaphore_.get();
         uint64_t wait_value = (this->frame_counter_ - pool_size) + 1;
@@ -103,8 +98,8 @@ public:
             .pValues = &wait_value,
         };
 
-        if (const auto result = vkWaitSemaphores(this->vk_device_handle_, &wait_info, UINT64_MAX); result != VK_SUCCESS)
-        {
+        if (const auto result = vkWaitSemaphores(this->vk_device_handle_, &wait_info, UINT64_MAX);
+            result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkResourcesError::SemaphoreWaitError),
@@ -116,16 +111,19 @@ public:
         return {};
     }
 
-    /**
-     * @brief Returns the slot index into a resource pool with `pool_size` slots for the current frame.
-     * @details Calculated as counter % pool_size.
-     */
-    [[nodiscard]] auto get_current_index(const uint32_t pool_size) const -> uint32_t
-    { return static_cast<uint32_t>(this->frame_counter_ % pool_size); }
+    /// Returns the slot index into a resource pool with `pool_size` slots for the current frame.
+    ///
+    /// Calculated as `counter % pool_size`.
+    ///
+    /// @param pool_size The number of slots in the resource pool.
+    [[nodiscard]] auto get_current_index(const uint32_t pool_size) const -> uint32_t {
+        return static_cast<uint32_t>(this->frame_counter_ % pool_size);
+    }
 
-    // Returns submit info that signals the timeline semaphore.
-    [[nodiscard]] auto get_signal_info(const VkPipelineStageFlagBits2 stage_mask) const -> VkSemaphoreSubmitInfo
-    {
+    /// Returns submit info that signals the timeline semaphore.
+    ///
+    /// @param stage_mask The pipeline stages at which the semaphore is signaled.
+    [[nodiscard]] auto get_signal_info(const VkPipelineStageFlagBits2 stage_mask) const -> VkSemaphoreSubmitInfo {
         return VkSemaphoreSubmitInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore = this->timeline_semaphore_.get(),
@@ -134,19 +132,22 @@ public:
         };
     }
 
-    // Increments the counter; should only be called after the frame's commands have been submitted.
-    auto increment() -> void { this->frame_counter_++; }
+    /// Increments the counter.
+    ///
+    /// This should only be called after the frame's commands have been submitted.
+    auto increment() -> void {
+        this->frame_counter_++;
+    }
 
 private:
     FrameCounter() = default;
 
-    // Non-owning handle for the Vulkan logical device
+    /// Non-owning handle for the Vulkan logical device.
     VkDevice vk_device_handle_ = nullptr;
 
-    // Monotonically increasing counter
+    /// Monotonically increasing counter.
     uint64_t frame_counter_ = 0;
-
-    // Timeline semaphore corresponding to the counter to be signaled once per frame after command submission
+    /// Timeline semaphore corresponding to the counter to be signaled once per frame after command submission.
     UniqueHandle<VkSemaphore> timeline_semaphore_;
 };
 

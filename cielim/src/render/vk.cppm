@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: Declares render.vk module. */
+// Purpose: Declares render.vk module.
 
 export module cielim.render.vk;
 

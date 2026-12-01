@@ -1,2 +1,5 @@
+# Normalize all text files to LF
+* text=auto eol=lf
+
 # Exclude third party code from GitHub language statistics and keep byte-identical to upstream
 cielim/third_party/** linguist-vendored -text

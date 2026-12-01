@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: A swapchain is used to present rendered images to the window via its corresponding Vulkan surface object.
- * Each window has its own corresponding swapchain. */
+// Purpose: The Vulkan swapchain.
 
 module;
 
@@ -26,84 +25,121 @@ import cielim.result;
 import cielim.utils;
 import :surface;
 
-export namespace cielim::render::vk
-{
+export namespace cielim::render::vk {
 
-class Swapchain
-{
+/// Presents rendered images to the window via its corresponding Vulkan surface object.
+///
+/// Each window has its own corresponding swapchain.
+class Swapchain {
 public:
-    // Delete copy constructors
-
+    // Delete copy constructors.
     Swapchain(const Swapchain&) = delete;
     auto operator=(const Swapchain&) -> Swapchain& = delete;
 
-    // Use default move constructor, delete move assignment
-
+    // Use default move constructor and delete move assignment.
     Swapchain(Swapchain&&) = default;
     auto operator=(Swapchain&&) -> Swapchain& = delete;
 
-    ~Swapchain() { this->cleanup(); }
+    ~Swapchain() {
+        this->cleanup();
+    }
 
-    /**
-     * @brief Creates the swapchain for the Vulkan context and window.
-     * @details Swapchain is left empty if the window has a size of 0x0.
-     * @param context The Vulkan context.
-     * @param surface The surface to which the swapchain is connected.
-     * @param window The window to which the swapchain is connected.
-     * @return The swapchain on success, error code on failure.
-     */
+    /// Creates the swapchain for the Vulkan context and window.
+    ///
+    /// The swapchain is left empty if the window has a size of 0x0.
+    ///
+    /// @param context The Vulkan context.
+    /// @param surface The surface to which the swapchain is connected.
+    /// @param window The window to which the swapchain is connected.
+    /// @return A `Swapchain` object on success or an error on failure.
     static auto create(const gpu::vk::Context& context, const Surface& surface, const platform::Window& window)
-        -> Result<Swapchain>
-    {
+        -> Result<Swapchain> {
         Swapchain swapchain;
 
         if (const auto result = swapchain.init(context, surface, window);
-            !result.has_value() && result.error().errc != error::VkSwapchainError::NullExtent)
+            !result.has_value() && result.error().errc != error::VkSwapchainError::NullExtent) {
             return result.propagate();
+        }
 
         return swapchain;
     }
 
-    /**
-     * @brief Destroys the swapchain and recreates it.
-     * @details Returns error if the window has a size of 0x0, leaving the swapchain empty until successful recreate.
-     * @param context The Vulkan context.
-     * @param surface The surface to which the swapchain is connected.
-     * @param window The window to which the swapchain is connected.
-     * @return Void on success, error code on failure.
-     */
+    /// Destroys the swapchain and recreates it.
+    ///
+    /// Returns an error if the window has a size of 0x0, leaving the swapchain empty until a successful recreate.
+    ///
+    /// @param context The Vulkan context.
+    /// @param surface The surface to which the swapchain is connected.
+    /// @param window The window to which the swapchain is connected.
+    /// @return Void on success or an error code otherwise.
     auto recreate(const gpu::vk::Context& context, const Surface& surface, const platform::Window& window)
-        -> Result<void>
-    {
-        // Wait for device to finish whatever it's doing
+        -> Result<void> {
+        // Wait for the device to finish whatever it's doing.
         vkDeviceWaitIdle(this->vk_device_handle_);
 
-        // Destroy everything
+        // Destroy everything.
         this->cleanup();
 
         return this->init(context, surface, window);
     }
 
-    [[nodiscard]] auto get_handle() const -> VkSwapchainKHR { return this->swapchain_.get(); }
-    [[nodiscard]] auto get_extent() const -> VkExtent2D { return this->extent_; }
-    [[nodiscard]] auto get_num_images() const -> uint32_t { return this->swapchain_images_.size(); }
-    auto get_image(const uint32_t index) const -> Result<VkImage> { return try_at(this->swapchain_images_, index); }
-    auto get_view(const uint32_t index) const -> Result<VkImageView> { return try_at(this->swapchain_views_, index); }
-    [[nodiscard]] auto get_format() const -> VkFormat { return this->format_; }
-    [[nodiscard]] auto get_color_space() const -> VkColorSpaceKHR { return this->color_space_; }
-    auto get_semaphore(const uint32_t index) const -> Result<VkSemaphore>
-    { return try_at(this->image_finished_semaphores_, index); }
+    /// Returns the Vulkan swapchain handle.
+    [[nodiscard]] auto get_handle() const -> VkSwapchainKHR {
+        return this->swapchain_.get();
+    }
+
+    /// Returns the size of the swapchain images.
+    [[nodiscard]] auto get_extent() const -> VkExtent2D {
+        return this->extent_;
+    }
+
+    /// Returns the number of images in the swapchain.
+    [[nodiscard]] auto get_num_images() const -> uint32_t {
+        return this->swapchain_images_.size();
+    }
+
+    /// Returns a swapchain image.
+    ///
+    /// @param index The index of the swapchain image.
+    auto get_image(const uint32_t index) const -> Result<VkImage> {
+        return try_at(this->swapchain_images_, index);
+    }
+
+    /// Returns the image view of a swapchain image.
+    ///
+    /// @param index The index of the swapchain image.
+    auto get_view(const uint32_t index) const -> Result<VkImageView> {
+        return try_at(this->swapchain_views_, index);
+    }
+
+    /// Returns the format of the swapchain images.
+    [[nodiscard]] auto get_format() const -> VkFormat {
+        return this->format_;
+    }
+
+    /// Returns the color space of the swapchain images.
+    [[nodiscard]] auto get_color_space() const -> VkColorSpaceKHR {
+        return this->color_space_;
+    }
+
+    /// Returns the semaphore signaled when a swapchain image has finished rendering.
+    ///
+    /// @param index The index of the swapchain image.
+    auto get_semaphore(const uint32_t index) const -> Result<VkSemaphore> {
+        return try_at(this->image_finished_semaphores_, index);
+    }
 
 private:
-    // Only constructible through create
+    // Only constructible through create.
     Swapchain() = default;
 
-    // Builds the swapchain and its images, views, and semaphores, only called by create and recreate
-    auto init(const gpu::vk::Context& context, const Surface& surface, const platform::Window& window) -> Result<void>
-    {
-        this->vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle
+    /// Builds the swapchain and its images, views, and semaphores.
+    ///
+    /// This is only called by `create` and `recreate`.
+    auto init(const gpu::vk::Context& context, const Surface& surface, const platform::Window& window) -> Result<void> {
+        this->vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle.
 
-        // Get surface capabilities
+        // Get surface capabilities.
 
         const VkPhysicalDeviceSurfaceInfo2KHR surface_info = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR,
@@ -115,8 +151,7 @@ private:
         if (const auto result = vkGetPhysicalDeviceSurfaceCapabilities2KHR(
                 context.get_physical_device(), &surface_info, &surface_capabilities2
             );
-            result != VK_SUCCESS)
-        {
+            result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkSwapchainError::SurfaceCapabilitiesError),
@@ -127,7 +162,7 @@ private:
 
         const VkSurfaceCapabilitiesKHR& surface_capabilities = surface_capabilities2.surfaceCapabilities;
 
-        // Get surface formats
+        // Get surface formats.
 
         uint32_t surface_format_count = 0;
         vkGetPhysicalDeviceSurfaceFormats2KHR(
@@ -141,8 +176,7 @@ private:
         if (const auto result = vkGetPhysicalDeviceSurfaceFormats2KHR(
                 context.get_physical_device(), &surface_info, &surface_format_count, surface_formats.data()
             );
-            result != VK_SUCCESS)
-        {
+            result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkSwapchainError::SurfaceFormatsError),
@@ -151,22 +185,21 @@ private:
             );
         }
 
-        // Check that the required formats are supported (standard sRGB)
+        // Check that the required formats are supported (standard sRGB).
 
         this->format_ = VK_FORMAT_B8G8R8A8_SRGB;
-        this->color_space_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR; // The color space corresponds to the format
+        this->color_space_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR; // The color space corresponds to the format.
 
         bool found_format = false;
-        for (const auto& surface_format2 : surface_formats)
-        {
+        for (const auto& surface_format2 : surface_formats) {
             const auto& [format, color_space] = surface_format2.surfaceFormat;
 
-            if (format == this->format_ && color_space == this->color_space_)
+            if (format == this->format_ && color_space == this->color_space_) {
                 found_format = true;
+            }
         }
 
-        if (!found_format)
-        {
+        if (!found_format) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkSwapchainError::MissingSurfaceFormats),
@@ -175,18 +208,18 @@ private:
             );
         }
 
-        // We'll skip querying present modes and use VK_PRESENT_MODE_FIFO_KHR which is always present
+        // We'll skip querying present modes and use VK_PRESENT_MODE_FIFO_KHR which is always present.
         VkPresentModeKHR req_present_mode = VK_PRESENT_MODE_FIFO_KHR;
 
-        // Set the size of the swapchain images
+        // Set the size of the swapchain images.
 
-        // Max value indicate the window manager wants us to choose swapchain image extent explicitly
-        if (surface_capabilities.currentExtent.width == std::numeric_limits<uint32_t>::max())
-        {
+        // Max value indicates the window manager wants us to choose the swapchain image extent explicitly.
+        if (surface_capabilities.currentExtent.width == std::numeric_limits<uint32_t>::max()) {
             auto window_size = window.get_size();
 
-            if (!window_size.has_value())
+            if (!window_size.has_value()) {
                 return window_size.propagate();
+            }
 
             this->extent_.width = window_size.value().first;
             this->extent_.height = window_size.value().second;
@@ -202,15 +235,12 @@ private:
                 surface_capabilities.minImageExtent.height,
                 surface_capabilities.maxImageExtent.height
             );
-        }
-        else
-        {
+        } else {
             this->extent_ = surface_capabilities.currentExtent;
         }
 
-        // Null extent is not a valid swapchain size, this is non-fatal though and should be handled
-        if (this->extent_.width == 0 || this->extent_.height == 0)
-        {
+        // Null extent is not a valid swapchain size. This is non-fatal though and should be handled.
+        if (this->extent_.width == 0 || this->extent_.height == 0) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkSwapchainError::NullExtent),
@@ -219,14 +249,15 @@ private:
             );
         }
 
-        // Minimum number of images the swapchain should contain, dictated by the window manager
+        // Minimum number of images the swapchain should contain as dictated by the window manager.
         uint32_t min_image_count = surface_capabilities.minImageCount;
 
-        // Don't know how this would happen but might as well check
-        if (surface_capabilities.maxImageCount > 0 && min_image_count > surface_capabilities.maxImageCount)
+        // Don't know how this would happen but might as well check.
+        if (surface_capabilities.maxImageCount > 0 && min_image_count > surface_capabilities.maxImageCount) {
             min_image_count = surface_capabilities.maxImageCount;
+        }
 
-        // Create the swapchain
+        // Create the swapchain.
 
         VkSwapchainCreateInfoKHR swapchain_create_info = {
             .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
@@ -244,8 +275,7 @@ private:
 
         if (const auto result
             = vkCreateSwapchainKHR(this->vk_device_handle_, &swapchain_create_info, nullptr, this->swapchain_.put());
-            result != VK_SUCCESS)
-        {
+            result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkSwapchainError::SwapchainCreateError),
@@ -254,13 +284,12 @@ private:
             );
         }
 
-        // Get all of the images from the swapchain and map to our list of VkImages
+        // Get all of the images from the swapchain and map to our list of VkImages.
 
         uint32_t image_count = 0;
         vkGetSwapchainImagesKHR(this->vk_device_handle_, this->swapchain_.get(), &image_count, nullptr);
 
-        if (image_count > 0)
-        {
+        if (image_count > 0) {
             this->swapchain_images_.resize(image_count);
             this->swapchain_views_.resize(image_count);
         }
@@ -268,8 +297,7 @@ private:
         if (const auto result = vkGetSwapchainImagesKHR(
                 this->vk_device_handle_, this->swapchain_.get(), &image_count, this->swapchain_images_.data()
             );
-            result != VK_SUCCESS)
-        {
+            result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkSwapchainError::GetImageError),
@@ -278,7 +306,7 @@ private:
             );
         }
 
-        // Create image view for each image in the swapchain
+        // Create an image view for each image in the swapchain.
 
         VkImageViewCreateInfo view_create_info = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -287,14 +315,12 @@ private:
             .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1},
         };
 
-        for (int i = 0; auto& image : this->swapchain_images_)
-        {
+        for (int i = 0; auto& image : this->swapchain_images_) {
             view_create_info.image = image;
 
             if (const auto result
                 = vkCreateImageView(this->vk_device_handle_, &view_create_info, nullptr, &this->swapchain_views_[i]);
-                result != VK_SUCCESS)
-            {
+                result != VK_SUCCESS) {
                 return Err(
                     error::DetailedError{
                         .errc = make_error_code(error::VkSwapchainError::ViewCreateError),
@@ -306,7 +332,7 @@ private:
             i++;
         }
 
-        // Create render finished semaphores
+        // Create render finished semaphores.
 
         constexpr VkSemaphoreCreateInfo BINARY_SEMAPHORE_INFO = {
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
@@ -314,12 +340,10 @@ private:
 
         this->image_finished_semaphores_.resize(this->swapchain_images_.size());
 
-        for (auto& semaphore : this->image_finished_semaphores_)
-        {
+        for (auto& semaphore : this->image_finished_semaphores_) {
             if (const auto result
                 = vkCreateSemaphore(this->vk_device_handle_, &BINARY_SEMAPHORE_INFO, nullptr, &semaphore);
-                result != VK_SUCCESS)
-            {
+                result != VK_SUCCESS) {
                 return Err(
                     error::DetailedError{
                         .errc = make_error_code(error::VkResourcesError::SemaphoreCreateError),
@@ -339,51 +363,49 @@ private:
         return {};
     }
 
-    auto cleanup() -> void
-    {
-        for (const auto& view : this->swapchain_views_)
-        {
-            if (view != nullptr)
+    /// Destroys the swapchain and its views and semaphores.
+    auto cleanup() -> void {
+        for (const auto& view : this->swapchain_views_) {
+            if (view != nullptr) {
                 vkDestroyImageView(this->vk_device_handle_, view, nullptr);
+            }
         }
 
         this->swapchain_views_.clear();
         this->swapchain_images_.clear();
 
-        if (this->swapchain_)
-        {
+        if (this->swapchain_) {
             vkDestroySwapchainKHR(this->vk_device_handle_, this->swapchain_.get(), nullptr);
             this->swapchain_.reset();
         }
 
-        for (const auto& semaphore : image_finished_semaphores_)
-        {
-            if (semaphore != nullptr)
+        for (const auto& semaphore : image_finished_semaphores_) {
+            if (semaphore != nullptr) {
                 vkDestroySemaphore(this->vk_device_handle_, semaphore, nullptr);
+            }
         }
 
         image_finished_semaphores_.clear();
     }
 
-    // Non-owning handle for the Vulkan logical device
+    /// Non-owning handle for the Vulkan logical device.
     VkDevice vk_device_handle_ = nullptr;
-
-    // Vulkan swapchain
+    /// Vulkan swapchain.
     UniqueHandle<VkSwapchainKHR> swapchain_;
-
-    // Size of the swapchain
+    /// Size of the swapchain.
     VkExtent2D extent_{};
 
-    // List of available images in the swapchain
+    /// List of available images in the swapchain.
     std::vector<VkImage> swapchain_images_;
-
-    // List of views corresponding one-to-one to available images in the swapchain
+    /// List of views corresponding one-to-one to available images in the swapchain.
     std::vector<VkImageView> swapchain_views_;
 
+    /// Format of the swapchain images.
     VkFormat format_ = VK_FORMAT_MAX_ENUM;
+    /// Color space of the swapchain images.
     VkColorSpaceKHR color_space_ = VK_COLOR_SPACE_MAX_ENUM_KHR;
 
-    // List of semaphores used to signal when a swapchain image has finished rendering and can be presented
+    /// List of semaphores used to signal when a swapchain image has finished rendering and can be presented.
     std::vector<VkSemaphore> image_finished_semaphores_;
 };
 

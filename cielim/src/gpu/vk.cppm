@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: Declares gpu.vk module. */
+// Purpose: Declares gpu.vk module.
 
 export module cielim.gpu.vk;
 

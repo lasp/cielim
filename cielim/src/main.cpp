@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: The program entry point. */
+// Purpose: The program entry point.
 
 #include <algorithm>
 #include <cstdint>
@@ -19,7 +19,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
-#include <SDL3/SDL_main.h> // This has to be the last SDL include
+#include <SDL3/SDL_main.h> // This has to be the last SDL include.
 
 import cielim.error;
 import cielim.gpu.vk;
@@ -31,52 +31,48 @@ import cielim.result;
 import cielim.snapshot;
 import cielim.utils;
 
-static auto fatal_error(const cielim::platform::Window* window, const std::string& message) -> void
-{
+static auto fatal_error(const cielim::platform::Window* window, const std::string& message) -> void {
     cielim::utils::log::critical("{}", message);
 
-    if (window != nullptr)
+    if (window != nullptr) {
         window->error_popup(message);
+    }
 }
 
 static auto run(const std::filesystem::path& base_path) -> int;
 
-auto main(int argc, char* argv[]) -> int
-{
-    // Create vulkan specific log for validation layers
+auto main(int argc, char* argv[]) -> int {
+    // Create Vulkan specific log for validation layers.
     cielim::utils::log::init_log("log-vulkan");
 
-    // Create default main log
+    // Create default main log.
     cielim::utils::log::init_log("log-cielim");
 
-    // Set global log format
+    // Set global log format.
     cielim::utils::log::set_pattern("[%Y-%m-%d %H:%M:%S.%e] %n - %^%l%$: %v");
 
-    // Set lowest rendered level to trace i.e., everything is logged
+    // Set lowest rendered level to trace, i.e., everything is logged.
     cielim::utils::log::set_level(cielim::utils::log::level::trace);
 
-    // Flush warnings and above immediately instead of buffering
+    // Flush warnings and above immediately instead of buffering.
     cielim::utils::log::flush_on(cielim::utils::log::level::warn);
 
-    if (volkInitialize() != VK_SUCCESS)
-    {
+    if (volkInitialize() != VK_SUCCESS) {
         fatal_error(nullptr, "Volk failed to initialize!");
         return EXIT_FAILURE;
     }
 
     const char* base_path_raw = SDL_GetBasePath();
 
-    if (base_path_raw == nullptr)
-    {
+    if (base_path_raw == nullptr) {
         fatal_error(nullptr, fmt::format("Failed to find executable location: {}", SDL_GetError()));
         return EXIT_FAILURE;
     }
 
-    // Path to the executable
+    // Path to the executable.
     const std::filesystem::path base_path(base_path_raw);
 
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
-    {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         fatal_error(nullptr, fmt::format("Failed to initialize SDL3: {}", SDL_GetError()));
         return EXIT_FAILURE;
     }
@@ -88,8 +84,7 @@ auto main(int argc, char* argv[]) -> int
     return return_val;
 }
 
-auto run(const std::filesystem::path& base_path) -> int
-{
+auto run(const std::filesystem::path& base_path) -> int {
     constexpr int WINDOW_WIDTH = 1280;
     constexpr int WINDOW_HEIGHT = 720;
 
@@ -97,8 +92,7 @@ auto run(const std::filesystem::path& base_path) -> int
         "cielim", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
     );
 
-    if (!window_result.has_value())
-    {
+    if (!window_result.has_value()) {
         fatal_error(nullptr, window_result.error().message());
         return EXIT_FAILURE;
     }
@@ -107,8 +101,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     auto context_result = cielim::gpu::vk::Context::create();
 
-    if (!context_result.has_value())
-    {
+    if (!context_result.has_value()) {
         fatal_error(&window, context_result.error().message());
         return EXIT_FAILURE;
     }
@@ -117,8 +110,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     auto allocator_result = cielim::gpu::vk::Allocator::create(vk_context);
 
-    if (!allocator_result.has_value())
-    {
+    if (!allocator_result.has_value()) {
         fatal_error(&window, allocator_result.error().message());
         return EXIT_FAILURE;
     }
@@ -127,8 +119,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     auto surface_result = cielim::render::vk::Surface::create(vk_context, window);
 
-    if (!surface_result.has_value())
-    {
+    if (!surface_result.has_value()) {
         fatal_error(&window, surface_result.error().message());
         return EXIT_FAILURE;
     }
@@ -137,8 +128,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     auto swapchain_result = cielim::render::vk::Swapchain::create(vk_context, vk_surface, window);
 
-    if (!swapchain_result.has_value())
-    {
+    if (!swapchain_result.has_value()) {
         fatal_error(&window, swapchain_result.error().message());
         return EXIT_FAILURE;
     }
@@ -147,8 +137,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     auto frame_resources_result = cielim::render::vk::FrameResources::create(vk_context, false);
 
-    if (!frame_resources_result.has_value())
-    {
+    if (!frame_resources_result.has_value()) {
         fatal_error(&window, frame_resources_result.error().message());
         return EXIT_FAILURE;
     }
@@ -161,8 +150,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     auto shader_result = cielim::render::vk::Shader::create(vk_context, cube_shader_path);
 
-    if (!shader_result.has_value())
-    {
+    if (!shader_result.has_value()) {
         fatal_error(&window, shader_result.error().message());
         return EXIT_FAILURE;
     }
@@ -182,8 +170,7 @@ auto run(const std::filesystem::path& base_path) -> int
         sizeof(cielim::render::vk::SceneDataPushConstants)
     );
 
-    if (!pipeline_result.has_value())
-    {
+    if (!pipeline_result.has_value()) {
         fatal_error(&window, pipeline_result.error().message());
         return EXIT_FAILURE;
     }
@@ -192,8 +179,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     auto frame_counter_result = cielim::render::vk::FrameCounter::create(vk_context);
 
-    if (!frame_counter_result.has_value())
-    {
+    if (!frame_counter_result.has_value()) {
         fatal_error(&window, frame_counter_result.error().message());
         return EXIT_FAILURE;
     }
@@ -203,8 +189,7 @@ auto run(const std::filesystem::path& base_path) -> int
     auto mesh_registry_result
         = cielim::render::vk::MeshRegistry::create(vk_context, vk_allocator, frames_in_flight, {});
 
-    if (!mesh_registry_result.has_value())
-    {
+    if (!mesh_registry_result.has_value()) {
         fatal_error(&window, mesh_registry_result.error().message());
         return EXIT_FAILURE;
     }
@@ -215,8 +200,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     auto shape_result = cielim::mesh::Loader::load_mesh(shape_path);
 
-    if (!shape_result.has_value())
-    {
+    if (!shape_result.has_value()) {
         fatal_error(&window, shape_result.error().message());
         return EXIT_FAILURE;
     }
@@ -225,8 +209,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     auto upload_result = mesh_registry.upload(shape);
 
-    if (!upload_result.has_value())
-    {
+    if (!upload_result.has_value()) {
         fatal_error(&window, upload_result.error().message());
         return EXIT_FAILURE;
     }
@@ -248,8 +231,7 @@ auto run(const std::filesystem::path& base_path) -> int
         vk_context, vk_allocator, frames_in_flight, static_cast<uint32_t>(instances.size())
     );
 
-    if (!tables_result.has_value())
-    {
+    if (!tables_result.has_value()) {
         fatal_error(&window, tables_result.error().message());
         return EXIT_FAILURE;
     }
@@ -273,8 +255,7 @@ auto run(const std::filesystem::path& base_path) -> int
         vk_context, vk_allocator, frames_in_flight, static_cast<uint32_t>(instances.size())
     );
 
-    if (!view_result.has_value())
-    {
+    if (!view_result.has_value()) {
         fatal_error(&window, view_result.error().message());
         return EXIT_FAILURE;
     }
@@ -283,7 +264,7 @@ auto run(const std::filesystem::path& base_path) -> int
 
     bool mouse_capture = true;
 
-    // Capture the mouse in the window
+    // Capture the mouse in the window.
     SDL_SetWindowRelativeMouseMode(window.get_handle(), mouse_capture);
 
     uint64_t previous_time_ms = SDL_GetTicks();
@@ -291,98 +272,85 @@ auto run(const std::filesystem::path& base_path) -> int
 
     bool is_running = true;
 
-    while (is_running)
-    {
+    while (is_running) {
         bool skip_frame = false;
 
-        // Check for window events
+        // Check for window events.
 
         float mouse_x = 0.0f;
         float mouse_y = 0.0f;
 
         SDL_Event event;
-        while (SDL_PollEvent(&event))
-        {
-            switch (event.type)
-            {
-            case SDL_EVENT_QUIT: is_running = false; break;
+        while (SDL_PollEvent(&event)) {
+            switch (event.type) {
+                case SDL_EVENT_QUIT: is_running = false; break;
 
-            case SDL_EVENT_WINDOW_MINIMIZED: skip_frame = true; break;
+                case SDL_EVENT_WINDOW_MINIMIZED: skip_frame = true; break;
 
-            case SDL_EVENT_WINDOW_RESIZED:
-                if (const auto result = vk_swapchain.recreate(vk_context, vk_surface, window);
-                    !result.has_value() && result.error().errc != cielim::error::VkSwapchainError::NullExtent)
-                {
-                    fatal_error(&window, result.error().message());
-                    return EXIT_FAILURE;
-                }
+                case SDL_EVENT_WINDOW_RESIZED:
+                    if (const auto result = vk_swapchain.recreate(vk_context, vk_surface, window);
+                        !result.has_value() && result.error().errc != cielim::error::VkSwapchainError::NullExtent) {
+                        fatal_error(&window, result.error().message());
+                        return EXIT_FAILURE;
+                    }
 
-                view_width = static_cast<float>(vk_swapchain.get_extent().width);
-                view_height = static_cast<float>(vk_swapchain.get_extent().height);
+                    view_width = static_cast<float>(vk_swapchain.get_extent().width);
+                    view_height = static_cast<float>(vk_swapchain.get_extent().height);
 
-                camera.set_fov_aspect(cielim::math::radians(60.0f), view_width / view_height);
-                break;
+                    camera.set_fov_aspect(cielim::math::radians(60.0f), view_width / view_height);
+                    break;
 
-            case SDL_EVENT_KEY_DOWN:
-                if (event.key.scancode == SDL_SCANCODE_ESCAPE)
-                {
-                    mouse_capture = !mouse_capture;
-                    SDL_SetWindowRelativeMouseMode(window.get_handle(), mouse_capture);
-                }
-                break;
+                case SDL_EVENT_KEY_DOWN:
+                    if (event.key.scancode == SDL_SCANCODE_ESCAPE) {
+                        mouse_capture = !mouse_capture;
+                        SDL_SetWindowRelativeMouseMode(window.get_handle(), mouse_capture);
+                    }
+                    break;
 
-            case SDL_EVENT_MOUSE_MOTION:
-                if (mouse_capture)
-                {
-                    mouse_x = event.motion.xrel;
-                    mouse_y = event.motion.yrel;
-                }
-                break;
+                case SDL_EVENT_MOUSE_MOTION:
+                    if (mouse_capture) {
+                        mouse_x = event.motion.xrel;
+                        mouse_y = event.motion.yrel;
+                    }
+                    break;
 
-            default: break;
+                default: break;
             }
         }
 
-        if (skip_frame || vk_swapchain.get_handle() == nullptr)
-        {
+        if (skip_frame || vk_swapchain.get_handle() == nullptr) {
             constexpr uint32_t STALL_DELAY = 8;
-            SDL_Delay(STALL_DELAY); // Wait a bit to reduce CPU usage when not rendering
+            SDL_Delay(STALL_DELAY); // Wait a bit to reduce CPU usage when not rendering.
             continue;
         }
 
-        // Check for user keyboard input
+        // Check for user keyboard input.
 
         cielim::math::Vec3 move_direction(0.0f, 0.0f, 0.0f);
 
         int keys;
         const bool* key_state = SDL_GetKeyboardState(&keys);
 
-        if (key_state[SDL_SCANCODE_W])
-        {
+        if (key_state[SDL_SCANCODE_W]) {
             move_direction += camera.get_look_at();
         }
-        if (key_state[SDL_SCANCODE_S])
-        {
+        if (key_state[SDL_SCANCODE_S]) {
             move_direction -= camera.get_look_at();
         }
-        if (key_state[SDL_SCANCODE_D])
-        {
+        if (key_state[SDL_SCANCODE_D]) {
             move_direction += cielim::math::cross(camera.get_look_at(), camera.get_up());
         }
-        if (key_state[SDL_SCANCODE_A])
-        {
+        if (key_state[SDL_SCANCODE_A]) {
             move_direction -= cielim::math::cross(camera.get_look_at(), camera.get_up());
         }
-        if (key_state[SDL_SCANCODE_LSHIFT])
-        {
+        if (key_state[SDL_SCANCODE_LSHIFT]) {
             move_direction += camera.get_up();
         }
-        if (key_state[SDL_SCANCODE_LCTRL])
-        {
+        if (key_state[SDL_SCANCODE_LCTRL]) {
             move_direction -= camera.get_up();
         }
 
-        // Update camera
+        // Update camera.
 
         uint64_t current_time_ms = SDL_GetTicks();
         constexpr float SECOND_IN_MS = 1000.0f;
@@ -403,42 +371,37 @@ auto run(const std::filesystem::path& base_path) -> int
 
         camera.set_orientation(camera_yaw, camera_pitch, 0.0f);
 
-        // Render the scene view
+        // Render the scene view.
 
-        // The image in the frame buffer to render to; [0,1] for double-buffering, [0,1,2] for triple-buffering
+        // The image in the frame buffer to render to; [0,1] for double-buffering, [0,1,2] for triple-buffering.
         const uint32_t frame_index = vk_frame_counter.get_current_index(frames_in_flight);
 
-        // Wait until the frame that last used this slot has finished on the GPU (no-op for the first frames)
-        if (const auto result = vk_frame_counter.wait_for_slot(frames_in_flight); !result.has_value())
-        {
+        // Wait until the frame that last used this slot has finished on the GPU (no-op for the first frames).
+        if (const auto result = vk_frame_counter.wait_for_slot(frames_in_flight); !result.has_value()) {
             fatal_error(&window, result.error().message());
             return EXIT_FAILURE;
         }
 
-        if (const auto result = mesh_registry.update(frame_index); !result.has_value())
-        {
+        if (const auto result = mesh_registry.update(frame_index); !result.has_value()) {
             fatal_error(&window, result.error().message());
             return EXIT_FAILURE;
         }
 
         const auto geometry_info_address_result = mesh_registry.get_geometry_info_address(frame_index);
 
-        if (!geometry_info_address_result.has_value())
-        {
+        if (!geometry_info_address_result.has_value()) {
             fatal_error(&window, geometry_info_address_result.error().message());
             return EXIT_FAILURE;
         }
 
-        if (const auto result = tables.update(instances, frame_index); !result.has_value())
-        {
+        if (const auto result = tables.update(instances, frame_index); !result.has_value()) {
             fatal_error(&window, result.error().message());
             return EXIT_FAILURE;
         }
 
         const auto scene_info_address_result = tables.get_scene_info_address(frame_index);
 
-        if (!scene_info_address_result.has_value())
-        {
+        if (!scene_info_address_result.has_value()) {
             fatal_error(&window, scene_info_address_result.error().message());
             return EXIT_FAILURE;
         }
@@ -447,16 +410,14 @@ auto run(const std::filesystem::path& base_path) -> int
 
         cielim::math::DVec3 sun_position(AU, 0.0f, 0.0f);
 
-        if (const auto result = view.update(instances, camera, sun_position, frame_index); !result.has_value())
-        {
+        if (const auto result = view.update(instances, camera, sun_position, frame_index); !result.has_value()) {
             fatal_error(&window, result.error().message());
             return EXIT_FAILURE;
         }
 
         const auto view_info_address_result = view.get_view_info_address(frame_index);
 
-        if (!view_info_address_result.has_value())
-        {
+        if (!view_info_address_result.has_value()) {
             fatal_error(&window, view_info_address_result.error().message());
             return EXIT_FAILURE;
         }
@@ -478,14 +439,13 @@ auto run(const std::filesystem::path& base_path) -> int
                 mesh_registry,
                 instances
             );
-            !result.has_value())
-        {
+            !result.has_value()) {
             fatal_error(&window, result.error().message());
             return EXIT_FAILURE;
         }
     }
 
-    vkDeviceWaitIdle(vk_context.get_device()); // Wait for device to finish whatever it's doing before quitting
+    vkDeviceWaitIdle(vk_context.get_device()); // Wait for device to finish whatever it's doing before quitting.
 
     return EXIT_SUCCESS;
 }

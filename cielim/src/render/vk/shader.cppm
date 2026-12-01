@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: Creates a shader module from a compiled SPIR-V shader file. */
+// Purpose: The Vulkan shader module.
 
 module;
 
@@ -21,46 +21,40 @@ import cielim.handle;
 import cielim.result;
 import cielim.utils;
 
-export namespace cielim::render::vk
-{
+export namespace cielim::render::vk {
 
-class Shader
-{
+/// A shader module created from a compiled SPIR-V shader file.
+class Shader {
 public:
-    // Delete copy constructors
-
+    // Delete copy constructors.
     Shader(const Shader&) = delete;
     auto operator=(const Shader&) -> Shader& = delete;
 
-    // Use default move constructor, delete move assignment
-
+    // Use default move constructor and delete move assignment.
     Shader(Shader&&) = default;
     auto operator=(Shader&&) -> Shader& = delete;
 
-    ~Shader()
-    {
-        if (this->shader_)
+    ~Shader() {
+        if (this->shader_) {
             vkDestroyShaderModule(this->vk_device_handle_, this->shader_.get(), nullptr);
+        }
     }
 
-    /**
-     * @brief Creates shader module object from compiled SPIR-V bytecode.
-     * @param context The Vulkan context.
-     * @param path The path to the .spv shader file.
-     * @return The shader on success, error code on failure.
-     */
-    static auto create(const gpu::vk::Context& context, const std::filesystem::path& path) -> Result<Shader>
-    {
+    /// Creates a shader module object from compiled SPIR-V bytecode.
+    ///
+    /// @param context The Vulkan context.
+    /// @param path The path to the .spv shader file.
+    /// @return A `Shader` object on success or an error on failure.
+    static auto create(const gpu::vk::Context& context, const std::filesystem::path& path) -> Result<Shader> {
         Shader shader;
 
-        shader.vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle
+        shader.vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle.
 
         auto file_result = utils::file::read_file32(path);
 
         const std::string file_name = path.filename().string();
 
-        if (!file_result.has_value())
-        {
+        if (!file_result.has_value()) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkShaderModuleError::FileOpenError),
@@ -77,8 +71,7 @@ public:
 
         if (const auto result
             = vkCreateShaderModule(shader.vk_device_handle_, &module_create_info, nullptr, shader.shader_.put());
-            result != VK_SUCCESS)
-        {
+            result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkShaderModuleError::ModuleCreateError),
@@ -92,15 +85,17 @@ public:
         return shader;
     }
 
-    [[nodiscard]] auto get_handle() const -> VkShaderModule { return this->shader_.get(); }
+    /// Returns the Vulkan shader module handle.
+    [[nodiscard]] auto get_handle() const -> VkShaderModule {
+        return this->shader_.get();
+    }
 
 private:
     Shader() = default;
 
-    // Non-owning handle for the Vulkan logical device
+    /// Non-owning handle for the Vulkan logical device.
     VkDevice vk_device_handle_ = nullptr;
-
-    // Shader module
+    /// The shader module.
     UniqueHandle<VkShaderModule> shader_;
 };
 

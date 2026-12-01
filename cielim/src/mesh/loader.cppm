@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-/* Purpose: Loads mesh data from glTF format. */
+// Purpose: The glTF mesh loader.
 
 module;
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
-#include <format> // This can be replaced with fmt when C1116 is fixed
+#include <format> // This can be replaced with fmt when C1116 is fixed.
 #include <string>
 #include <vector>
 
@@ -19,42 +19,38 @@ export module cielim.mesh:loader;
 
 import cielim.error;
 import cielim.result;
-// import cielim.utils; This causes C1116 with MSVC 14.51, can be re-introduced when compiler bug is fixed
+// import cielim.utils; This causes C1116 with MSVC 14.51, can be re-introduced when compiler bug is fixed.
 import :elements;
 
-export namespace cielim::mesh
-{
+export namespace cielim::mesh {
 
-class Loader
-{
+/// Loads mesh data from glTF format.
+class Loader {
 public:
     Loader() = default;
 
-    // Delete copy constructors
-
+    // Delete copy constructors.
     Loader(const Loader&) = delete;
     auto operator=(const Loader&) -> Loader& = delete;
 
-    // Use default move constructors
-
+    // Use default move constructors.
     Loader(Loader&&) = default;
     auto operator=(Loader&&) -> Loader& = default;
 
-    /**
-     * @brief Loads mesh data from a glTF binary file on disk.
-     * @param path The path to the .glb file.
-     * @return Mesh data struct on success, error code on failure.
-     */
-    static auto load_mesh(const std::filesystem::path& path) -> Result<MeshData>
-    {
+    /// Loads mesh data from a glTF binary (.glb) file on disk.
+    ///
+    /// Only the first primitive of the first mesh in the file is loaded.
+    ///
+    /// @param path The path to the .glb file.
+    /// @return A `MeshData` object on success or an error on failure.
+    static auto load_mesh(const std::filesystem::path& path) -> Result<MeshData> {
         const std::string file_name = path.filename().string();
 
         fastgltf::Parser parser;
 
         auto data_result = fastgltf::GltfDataBuffer::FromPath(path);
 
-        if (data_result.error() != fastgltf::Error::None)
-        {
+        if (data_result.error() != fastgltf::Error::None) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::MeshError::MeshLoadError),
@@ -70,8 +66,7 @@ public:
         auto asset_result
             = parser.loadGltf(data_result.get(), path.parent_path(), fastgltf::Options::LoadExternalBuffers);
 
-        if (asset_result.error() != fastgltf::Error::None)
-        {
+        if (asset_result.error() != fastgltf::Error::None) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::MeshError::MeshLoadError),
@@ -88,15 +83,15 @@ public:
 
         MeshData mesh_data;
 
-        // We are assuming that there is only a single object in the file
+        // TODO: We are assuming that there is only a single object in the file, this could be made more robust by
+        // allowing the user to specify which mesh and primitive to load.
         const auto& primitive = gltf_asset.meshes[0].primitives[0];
 
-        // Populate mesh data vertex positions
+        // Populate mesh data vertex positions.
 
         const fastgltf::Attribute* position_iterator = primitive.findAttribute("POSITION");
 
-        if (position_iterator == primitive.attributes.end())
-        {
+        if (position_iterator == primitive.attributes.end()) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::MeshError::MalformedMesh),
@@ -110,18 +105,16 @@ public:
         mesh_data.vertices.resize(position_accessor.count);
 
         fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
-            gltf_asset,
-            position_accessor,
-            [&](const fastgltf::math::fvec3 v, const size_t slot) -> void
-            { mesh_data.vertices[slot].position = {v.x(), v.y(), v.z()}; }
+            gltf_asset, position_accessor, [&](const fastgltf::math::fvec3 v, const size_t slot) -> void {
+                mesh_data.vertices[slot].position = {v.x(), v.y(), v.z()};
+            }
         );
 
-        // Populate mesh data vertex normals
+        // Populate mesh data vertex normals.
 
         const fastgltf::Attribute* normal_iterator = primitive.findAttribute("NORMAL");
 
-        if (normal_iterator == primitive.attributes.end())
-        {
+        if (normal_iterator == primitive.attributes.end()) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::MeshError::MalformedMesh),
@@ -132,8 +125,7 @@ public:
 
         const fastgltf::Accessor& normal_accessor = gltf_asset.accessors[normal_iterator->accessorIndex];
 
-        if (normal_accessor.count != position_accessor.count)
-        {
+        if (normal_accessor.count != position_accessor.count) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::MeshError::MalformedMesh),
@@ -143,18 +135,16 @@ public:
         }
 
         fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
-            gltf_asset,
-            normal_accessor,
-            [&](const fastgltf::math::fvec3 n, const size_t slot) -> void
-            { mesh_data.vertices[slot].normal = {n.x(), n.y(), n.z()}; }
+            gltf_asset, normal_accessor, [&](const fastgltf::math::fvec3 n, const size_t slot) -> void {
+                mesh_data.vertices[slot].normal = {n.x(), n.y(), n.z()};
+            }
         );
 
-        // Populate mesh data indices
+        // Populate mesh data indices.
 
         const fastgltf::Accessor& index_accessor = gltf_asset.accessors[primitive.indicesAccessor.value()];
 
-        if (index_accessor.count == 0)
-        {
+        if (index_accessor.count == 0) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::MeshError::MalformedMesh),
@@ -163,8 +153,7 @@ public:
             );
         }
 
-        if (index_accessor.count % 3 != 0)
-        {
+        if (index_accessor.count % 3 != 0) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::MeshError::MalformedMesh),
@@ -177,9 +166,9 @@ public:
         mesh_data.indices.resize(index_accessor.count);
 
         fastgltf::iterateAccessorWithIndex<uint32_t>(
-            gltf_asset,
-            index_accessor,
-            [&](const uint32_t index, const size_t slot) -> void { mesh_data.indices[slot] = index; }
+            gltf_asset, index_accessor, [&](const uint32_t index, const size_t slot) -> void {
+                mesh_data.indices[slot] = index;
+            }
         );
 
         /*utils::log::info(
