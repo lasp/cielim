@@ -26,9 +26,27 @@ import :frame_resources;
 import :mesh_registry;
 import :pipeline;
 import :push_constants;
+import :render_target;
 import :swapchain;
 
+namespace {
+// The clear color is set to black with an alpha of 1.0f.
+constexpr VkClearColorValue CLEAR_COLOR = {0.0f, 0.0f, 0.0f, 1.0f};
+// The clear depth is set to 0.0f, i.e., the far-plane value.
+constexpr VkClearDepthStencilValue CLEAR_DEPTH = {.depth = 0.0f, .stencil = 0};
+} // namespace
+
 export namespace cielim::render::vk {
+
+/// The pipelines use for a full render.
+struct RenderPipelines {
+    /// The pipeline for the scene rendering shaders.
+    const Pipeline& scene_pipeline;
+    /// The pipeline for the sensor shaders.
+    const Pipeline& sensor_pipeline;
+    /// The pipeline for the gamma correction shaders.
+    const Pipeline& gamma_pipeline;
+};
 
 /// The status outcome of a render.
 enum class RenderStatus : std::uint8_t {
@@ -65,8 +83,8 @@ public:
     /// @param frame_resources The frame resources to use for drawing.
     /// @param frame_counter The frame counter used to pace this stream's frames and reuse of its frame resources.
     /// @param frame_index The current frame index.
-    /// @param render_pipeline The pipeline to be used for rendering.
-    /// @param depth_buffer The image to use as the depth buffer.
+    /// @param render_target The render target holding the images to render to.
+    /// @param render_pipelines The pipelines to be used for rendering.
     /// @param scene_data_addresses Push constant struct containing scene data device addresses.
     /// @param mesh_registry The mesh registry from which the meshes to be rendered are pulled.
     /// @param instances The list of instances to render.
@@ -77,8 +95,8 @@ public:
         const FrameResources& frame_resources,
         FrameCounter& frame_counter,
         const uint32_t frame_index,
-        const Pipeline& render_pipeline,
-        const gpu::vk::Image& depth_buffer,
+        const RenderTarget& render_target,
+        const RenderPipelines& render_pipelines,
         const SceneDataPushConstants& scene_data_addresses,
         const MeshRegistry& mesh_registry,
         const std::span<const snapshot::Instance> instances
@@ -142,8 +160,6 @@ public:
 
         VkSemaphore render_finished_semaphore = render_finished_semaphore_result.value();
 
-        // The image (and its view) in the swapchain this frame should render to and present.
-
         const auto swapchain_image_result = swapchain.get_image(image_index);
 
         if (!swapchain_image_result.has_value()) {
@@ -151,14 +167,6 @@ public:
         }
 
         VkImage swapchain_image = swapchain_image_result.value();
-
-        const auto swapchain_view_result = swapchain.get_view(image_index);
-
-        if (!swapchain_view_result.has_value()) {
-            return swapchain_view_result.propagate();
-        }
-
-        VkImageView swapchain_view = swapchain_view_result.value();
 
         // Get GPU command resources for the frame in the frame buffer we're rendering to.
 
@@ -202,37 +210,32 @@ public:
             );
         }
 
-        // Set up color and depth rendering attachments.
-
-        // Transition the color image to color write.
+        // Transition the first radiance image to color write.
         transition_image_layout(
             command_buffer,
-            swapchain_image,
+            render_target.get_radiance1_ref().get_image(),
             VK_IMAGE_LAYOUT_UNDEFINED,
             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            {},
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT
         );
 
-        // The clear color is set to black with an alpha of 1.0f.
-        VkClearColorValue clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
-
-        VkRenderingAttachmentInfo color_attachment_info = {
+        VkRenderingAttachmentInfo radiance1_attachment_info = {
             .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = swapchain_view,
+            .imageView = render_target.get_radiance1_ref().get_view(),
             .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
             .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue = {.color = clear_color},
+            .clearValue = {.color = CLEAR_COLOR},
         };
 
         // Transition the depth image to depth attachment.
         transition_image_layout(
             command_buffer,
-            depth_buffer.get_image(),
+            render_target.get_depth_ref().get_image(),
             VK_IMAGE_LAYOUT_UNDEFINED,
             VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
             VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -242,38 +245,37 @@ public:
             VK_IMAGE_ASPECT_DEPTH_BIT
         );
 
-        // The clear depth is set to 0.0f, i.e., the far-plane value.
-        VkClearDepthStencilValue clear_depth = {.depth = 0.0f, .stencil = 0};
-
         VkRenderingAttachmentInfo depth_attachment_info = {
             .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-            .imageView = depth_buffer.get_view(),
+            .imageView = render_target.get_depth_ref().get_view(),
             .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
             .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
             .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE, // This could be changed to STORE if sampling is later added.
-            .clearValue = {.depthStencil = clear_depth},
+            .clearValue = {.depthStencil = CLEAR_DEPTH},
         };
 
-        VkExtent2D req_extent = swapchain.get_extent();
+        VkExtent2D target_extent = render_target.get_extent();
 
-        VkRenderingInfo rendering_info = {
+        VkRenderingInfo scene_render_info = {
             .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-            .renderArea = {.offset = {.x = 0, .y = 0}, .extent = req_extent},
+            .renderArea = {.offset = {.x = 0, .y = 0}, .extent = target_extent},
             .layerCount = 1,
             .colorAttachmentCount = 1,
-            .pColorAttachments = &color_attachment_info,
+            .pColorAttachments = &radiance1_attachment_info,
             .pDepthAttachment = &depth_attachment_info,
         };
 
-        vkCmdBeginRendering(command_buffer, &rendering_info);
+        vkCmdBeginRendering(command_buffer, &scene_render_info);
 
-        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, render_pipeline.get_handle());
+        vkCmdBindPipeline(
+            command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, render_pipelines.scene_pipeline.get_handle()
+        );
 
         VkViewport viewport = {
             .x = 0.0f,
             .y = 0.0f,
-            .width = static_cast<float>(req_extent.width),
-            .height = static_cast<float>(req_extent.height),
+            .width = static_cast<float>(target_extent.width),
+            .height = static_cast<float>(target_extent.height),
             .minDepth = 0.0f,
             .maxDepth = 1.0f,
         };
@@ -282,7 +284,7 @@ public:
 
         VkRect2D scissor = {
             .offset = {.x = 0, .y = 0},
-            .extent = req_extent,
+            .extent = target_extent,
         };
 
         vkCmdSetScissor(command_buffer, 0, 1, &scissor);
@@ -290,8 +292,8 @@ public:
         // Inject the push constants.
         vkCmdPushConstants(
             command_buffer,
-            render_pipeline.get_layout(),
-            render_pipeline.get_push_stages(),
+            render_pipelines.scene_pipeline.get_layout(),
+            render_pipelines.scene_pipeline.get_push_stages(),
             0,
             sizeof(scene_data_addresses),
             &scene_data_addresses
@@ -327,14 +329,187 @@ public:
 
         vkCmdEndRendering(command_buffer);
 
-        // Transition the image to presentation.
+        // Transition the first radiance image to shader read.
+        transition_image_layout(
+            command_buffer,
+            render_target.get_radiance1_ref().get_image(),
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT
+        );
+
+        // Transition the second radiance image to color write.
+        transition_image_layout(
+            command_buffer,
+            render_target.get_radiance2_ref().get_image(),
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT
+        );
+
+        VkRenderingAttachmentInfo radiance2_attachment_info = {
+            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView = render_target.get_radiance2_ref().get_view(),
+            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        };
+
+        VkRenderingInfo sensor_render_info = {
+            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+            .renderArea = {.offset = {.x = 0, .y = 0}, .extent = target_extent},
+            .layerCount = 1,
+            .colorAttachmentCount = 1,
+            .pColorAttachments = &radiance2_attachment_info,
+        };
+
+        vkCmdBeginRendering(command_buffer, &sensor_render_info);
+
+        vkCmdBindPipeline(
+            command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, render_pipelines.sensor_pipeline.get_handle()
+        );
+
+        vkCmdSetViewport(command_buffer, 0, 1, &viewport);
+
+        vkCmdSetScissor(command_buffer, 0, 1, &scissor);
+
+        push_input_image(command_buffer, render_pipelines.sensor_pipeline, render_target.get_radiance1_ref());
+
+        vkCmdDraw(command_buffer, 3, 1, 0, 0);
+
+        vkCmdEndRendering(command_buffer);
+
+        // Transition the second radiance image to shader read.
+        transition_image_layout(
+            command_buffer,
+            render_target.get_radiance2_ref().get_image(),
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT
+        );
+
+        // Transition the output image to color write.
+        transition_image_layout(
+            command_buffer,
+            render_target.get_output_ref().get_image(),
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+            {},
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT
+        );
+
+        VkRenderingAttachmentInfo output_attachment_info = {
+            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView = render_target.get_output_ref().get_view(),
+            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        };
+
+        VkRenderingInfo gamma_render_info = {
+            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+            .renderArea = {.offset = {.x = 0, .y = 0}, .extent = target_extent},
+            .layerCount = 1,
+            .colorAttachmentCount = 1,
+            .pColorAttachments = &output_attachment_info,
+        };
+
+        vkCmdBeginRendering(command_buffer, &gamma_render_info);
+
+        vkCmdBindPipeline(
+            command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, render_pipelines.gamma_pipeline.get_handle()
+        );
+
+        vkCmdSetViewport(command_buffer, 0, 1, &viewport);
+
+        vkCmdSetScissor(command_buffer, 0, 1, &scissor);
+
+        push_input_image(command_buffer, render_pipelines.gamma_pipeline, render_target.get_radiance2_ref());
+
+        vkCmdDraw(command_buffer, 3, 1, 0, 0);
+
+        vkCmdEndRendering(command_buffer);
+
+        // Transition the output image to transfer source.
+        transition_image_layout(
+            command_buffer,
+            render_target.get_output_ref().get_image(),
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_READ_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT
+        );
+
+        // Transition the swapchain image to blit destination.
         transition_image_layout(
             command_buffer,
             swapchain_image,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+            {},
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT
+        );
+
+        VkImageBlit2 blit_region = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2,
+            .srcSubresource
+            = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
+            .srcOffsets
+            = {{.x = 0, .y = 0, .z = 0},
+               {.x = static_cast<int32_t>(target_extent.width),
+                .y = static_cast<int32_t>(target_extent.height),
+                .z = 1,},},
+            .dstSubresource
+            = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
+            .dstOffsets
+            = {{.x = 0, .y = 0, .z = 0},
+               {.x = static_cast<int32_t>(swapchain.get_extent().width),
+                .y = static_cast<int32_t>(swapchain.get_extent().height),
+                .z = 1,},},
+        };
+
+        VkBlitImageInfo2 blit_info = {
+            .sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2,
+            .srcImage = render_target.get_output_ref().get_image(),
+            .srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .dstImage = swapchain_image,
+            .dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .regionCount = 1,
+            .pRegions = &blit_region,
+            .filter = VK_FILTER_LINEAR,
+        };
+
+        vkCmdBlitImage2(command_buffer, &blit_info);
+
+        // Transition the swapchain image to presentation.
+        transition_image_layout(
+            command_buffer,
+            swapchain_image,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
             {},
             VK_IMAGE_ASPECT_COLOR_BIT
@@ -351,11 +526,11 @@ public:
 
         // Submit commands to the graphics queue.
 
-        // Don't begin rendering until image acquisition is completed.
+        // Only the transfer to the swapchain image waits for image acquisition, so the passes before it don't.
         VkSemaphoreSubmitInfo wait_acquire_info = {
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore = image_acquire_semaphore,
-            .stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
         };
 
         // Signal when the presentation layout transition has completed.
@@ -438,6 +613,34 @@ public:
     }
 
 private:
+    /// Pushes an image as binding 0 of the pipeline's push descriptor set.
+    ///
+    /// @param command_buffer The command buffer into which the push should be recorded.
+    /// @param pipeline The pipeline whose push descriptor set the image should be pushed into.
+    /// @param input_image The image that the pass reads.
+    static auto
+    push_input_image(const VkCommandBuffer command_buffer, const Pipeline& pipeline, const gpu::vk::Image& input_image)
+        -> void {
+        // Every image in the render target has the same extent, so the shader uses `Load` and needs no sampler.
+        const VkDescriptorImageInfo image_info = {
+            .sampler = VK_NULL_HANDLE,
+            .imageView = input_image.get_view(),
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+
+        const VkWriteDescriptorSet descriptor_write = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstBinding = 0,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+            .pImageInfo = &image_info,
+        };
+
+        vkCmdPushDescriptorSet(
+            command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.get_layout(), 0, 1, &descriptor_write
+        );
+    }
+
     /// Transitions an image from one layout to another.
     ///
     /// @param command_buffer The command buffer into which this transition should be recorded.

@@ -8,6 +8,7 @@ module;
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -204,28 +205,11 @@ private:
             );
         }
 
-        std::vector<const char*> missing_inst_layers;
-
-        for (const char* req_layer : req_inst_layers) {
-            bool found = false;
-
-            for (const auto& layer : inst_layers) {
-                if (std::strcmp(req_layer, layer.layerName) == 0) {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found) {
-                missing_inst_layers.push_back(req_layer);
-            }
-        }
-
-        if (!missing_inst_layers.empty()) {
+        if (const auto missing = check_missing_layers(req_inst_layers, inst_layers); !missing.empty()) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkContextError::MissingInstanceLayer),
-                    .detail = fmt::format("{}", fmt::join(missing_inst_layers, ", ")),
+                    .detail = fmt::format("{}", fmt::join(missing, ", ")),
                 }
             );
         }
@@ -271,28 +255,11 @@ private:
             );
         }
 
-        std::vector<const char*> missing_inst_extensions;
-
-        for (const char* req_extension : req_inst_extensions) {
-            bool found = false;
-
-            for (const auto& [extension_name, spec_version] : inst_extensions) {
-                if (std::strcmp(req_extension, extension_name) == 0) {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found) {
-                missing_inst_extensions.push_back(req_extension);
-            }
-        }
-
-        if (!missing_inst_extensions.empty()) {
+        if (const auto missing = check_missing_extensions(req_inst_extensions, inst_extensions); !missing.empty()) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkContextError::MissingInstanceExt),
-                    .detail = fmt::format("{}", fmt::join(missing_inst_extensions, ", ")),
+                    .detail = fmt::format("{}", fmt::join(missing, ", ")),
                 }
             );
         }
@@ -380,7 +347,7 @@ private:
         }
 
         // Find a suitable physical device.
-
+        //
         // TODO: Make this more robust instead of choosing first suitable device.
 
         bool found_device = false;
@@ -397,20 +364,27 @@ private:
                 continue;
             }
 
-            constexpr VkFormat REQ_FORMAT = VK_FORMAT_D32_SFLOAT;
-            constexpr VkFormatFeatureFlags2 DEPTH_FEATURE = VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT;
+            std::vector<std::pair<VkFormat, VkFormatFeatureFlags2>> req_formats;
 
-            VkFormatProperties3 fmt_properties3 = {
-                .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3,
-            };
-            VkFormatProperties2 fmt_properties2 = {
-                .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2,
-                .pNext = &fmt_properties3,
-            };
-            vkGetPhysicalDeviceFormatProperties2(device, REQ_FORMAT, &fmt_properties2);
+            // This is needed for the 32-bit float depth buffer.
+            req_formats.emplace_back(VK_FORMAT_D32_SFLOAT, VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT);
+            // This is needed for the 32-bit float radiance images.
+            req_formats.emplace_back(
+                VK_FORMAT_R32G32B32A32_SFLOAT,
+                VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT
+            );
+            // This is needed for the 16-bit normalized (0.0f to 1.0f) output image.
+            req_formats.emplace_back(
+                VK_FORMAT_R16G16B16A16_UNORM,
+                VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_2_BLIT_SRC_BIT
+                    | VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+            );
+            // This is needed for the final swapchain image.
+            // TODO: Change to UNORM so gamma is applied manually.
+            req_formats.emplace_back(VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_FEATURE_2_BLIT_DST_BIT);
 
-            // Reject devices that do not support 32-bit float depth testing with optimally tiled textures.
-            if ((fmt_properties3.optimalTilingFeatures & DEPTH_FEATURE) != DEPTH_FEATURE) {
+            // Reject devices that don't support the required formats and features.
+            if (!check_formats(device, req_formats)) {
                 continue;
             }
 
@@ -499,13 +473,13 @@ private:
     /// in headless mode.
     auto init_device(const bool headless) -> Result<void> {
         // List required Vulkan features.
-
+        //
         // TODO: Add checking for support for each feature, assuming support for basic features for now.
 
         VkPhysicalDeviceVulkan14Features req_dev_vulkan14_features = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
+            .pushDescriptor = VK_TRUE,
         };
-
         VkPhysicalDeviceVulkan13Features req_dev_vulkan13_features = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
             .pNext = &req_dev_vulkan14_features,
@@ -513,7 +487,6 @@ private:
             .dynamicRendering = VK_TRUE,
             .maintenance4 = VK_TRUE,
         };
-
         VkPhysicalDeviceVulkan12Features req_dev_vulkan12_features = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
             .pNext = &req_dev_vulkan13_features,
@@ -521,13 +494,11 @@ private:
             .timelineSemaphore = VK_TRUE,
             .bufferDeviceAddress = VK_TRUE,
         };
-
         VkPhysicalDeviceVulkan11Features req_dev_vulkan11_features = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
             .pNext = &req_dev_vulkan12_features,
             .shaderDrawParameters = VK_TRUE,
         };
-
         VkPhysicalDeviceFeatures2 req_dev_features = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
             .pNext = &req_dev_vulkan11_features,
@@ -545,7 +516,6 @@ private:
         if (!headless) {
             req_dev_extensions.push_back("VK_KHR_swapchain");
         }
-
         req_dev_extensions.push_back("VK_EXT_memory_budget"); // Lets VMA query memory budget and pressure.
 #ifdef __APPLE__
         req_dev_extensions.push_back("VK_KHR_portability_subset");
@@ -568,28 +538,11 @@ private:
             );
         }
 
-        std::vector<const char*> missing_dev_extensions;
-
-        for (const char* req_extension : req_dev_extensions) {
-            bool found = false;
-
-            for (const auto& [extension_name, spec_version] : dev_extensions) {
-                if (std::strcmp(req_extension, extension_name) == 0) {
-                    found = true;
-                    break;
-                }
-            }
-
-            if (!found) {
-                missing_dev_extensions.push_back(req_extension);
-            }
-        }
-
-        if (!missing_dev_extensions.empty()) {
+        if (const auto missing = check_missing_extensions(req_dev_extensions, dev_extensions); !missing.empty()) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkContextError::MissingDeviceExt),
-                    .detail = fmt::format("{}", fmt::join(missing_dev_extensions, ", ")),
+                    .detail = fmt::format("{}", fmt::join(missing, ", ")),
                 }
             );
         }
@@ -629,11 +582,83 @@ private:
         return {};
     }
 
+    /// Returns whether a physical device supports formats with specified features.
+    ///
+    /// TODO: This could be updated to allow for fallback formats.
+    static auto check_formats(
+        const VkPhysicalDevice device, const std::span<const std::pair<VkFormat, VkFormatFeatureFlags2>> req_items
+    ) -> bool {
+        for (const auto& [format, features] : req_items) {
+            VkFormatProperties3 fmt_properties3 = {
+                .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3,
+            };
+            VkFormatProperties2 fmt_properties2 = {
+                .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2,
+                .pNext = &fmt_properties3,
+            };
+            vkGetPhysicalDeviceFormatProperties2(device, format, &fmt_properties2);
+
+            // We only care about checking optimally tiled images for now.
+            if ((fmt_properties3.optimalTilingFeatures & features) != features) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// Returns a list of required layers that are missing.
+    static auto
+    check_missing_layers(const std::span<const char*> req_items, const std::span<const VkLayerProperties> layers)
+        -> std::vector<const char*> {
+        std::vector<const char*> missing_items;
+
+        for (const char* req_item : req_items) {
+            bool found = false;
+
+            for (const auto& layer : layers) {
+                if (std::strcmp(req_item, layer.layerName) == 0) {
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found) {
+                missing_items.push_back(req_item);
+            }
+        }
+
+        return missing_items;
+    }
+
+    /// Returns a list of required extensions that are missing.
+    static auto check_missing_extensions(
+        const std::span<const char*> req_items, const std::span<const VkExtensionProperties> extensions
+    ) -> std::vector<const char*> {
+        std::vector<const char*> missing_items;
+
+        for (const char* req_item : req_items) {
+            bool found = false;
+
+            for (const auto& [extension_name, spec_version] : extensions) {
+                if (std::strcmp(req_item, extension_name) == 0) {
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found) {
+                missing_items.push_back(req_item);
+            }
+        }
+
+        return missing_items;
+    }
+
 #ifndef NDEBUG
     /// Vulkan debug messenger; this is only included in debug builds.
     UniqueHandle<VkDebugUtilsMessengerEXT> debug_messenger_;
 #endif
-
     /// Vulkan instance, corresponds to the Vulkan version present on the user's system.
     UniqueHandle<VkInstance> instance_;
     /// Vulkan physical device, corresponds to the physical rendering hardware.

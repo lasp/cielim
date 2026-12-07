@@ -304,6 +304,7 @@ enum class VkSwapchainError : std::uint8_t {
     SurfaceCapabilitiesError,
     SurfaceFormatsError,
     MissingSurfaceFormats,
+    MissingImageUsage,
     NullExtent,
     SwapchainCreateError,
     GetImageError,
@@ -323,6 +324,7 @@ struct ErrorType<VkSwapchainError> {
             case SurfaceCapabilitiesError: return "failed to get surface capabilities";
             case SurfaceFormatsError: return "failed to get surface formats";
             case MissingSurfaceFormats: return "required surface formats are not supported";
+            case MissingImageUsage: return "required swapchain image usage is not supported";
             case NullExtent: return "swapchain extent is invalid (0x0)";
             case SwapchainCreateError: return "failed to create swapchain";
             case GetImageError: return "failed to get swapchain images";
@@ -357,6 +359,7 @@ struct ErrorType<VkShaderModuleError> {
 };
 
 enum class VkPipelineError : std::uint8_t {
+    SetLayoutCreateError,
     LayoutCreateError,
     PipelineCreateError,
 };
@@ -370,6 +373,7 @@ struct ErrorType<VkPipelineError> {
         using enum VkPipelineError;
 
         switch (error) {
+            case SetLayoutCreateError: return "failed to create push descriptor set layout";
             case LayoutCreateError: return "failed to create pipeline layout";
             case PipelineCreateError: return "failed to create render pipeline";
         }

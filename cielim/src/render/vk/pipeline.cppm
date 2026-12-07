@@ -35,6 +35,8 @@ struct PipelineConfig {
     VkShaderStageFlags push_stages;
     /// The size in bytes of the push constants that shaders should receive.
     uint32_t push_size;
+    /// The bindings of the push descriptor set.
+    std::span<const VkDescriptorSetLayoutBinding> push_descriptor_bindings;
 };
 
 /// A single programmable shader stage of a pipeline.
@@ -68,6 +70,9 @@ public:
         if (pipeline_) {
             vkDestroyPipeline(this->vk_device_handle_, pipeline_.get(), nullptr);
         }
+        if (push_descriptor_layout_) {
+            vkDestroyDescriptorSetLayout(this->vk_device_handle_, push_descriptor_layout_.get(), nullptr);
+        }
     }
 
     /// Creates the Vulkan pipeline object.
@@ -95,9 +100,35 @@ public:
             .size = config.push_size,
         };
 
+        // Create the push descriptor set layout if the pipeline has one.
+        if (!config.push_descriptor_bindings.empty()) {
+            const VkDescriptorSetLayoutCreateInfo set_layout_create_info = {
+                .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT,
+                .bindingCount = static_cast<uint32_t>(config.push_descriptor_bindings.size()),
+                .pBindings = config.push_descriptor_bindings.data(),
+            };
+
+            if (const auto result = vkCreateDescriptorSetLayout(
+                    pipeline.vk_device_handle_, &set_layout_create_info, nullptr, pipeline.push_descriptor_layout_.put()
+                );
+                result != VK_SUCCESS) {
+                return Err(
+                    error::DetailedError{
+                        .errc = make_error_code(error::VkPipelineError::SetLayoutCreateError),
+                        .detail = string_VkResult(result),
+                    }
+                );
+            }
+        }
+
+        const VkDescriptorSetLayout push_descriptor_layout = pipeline.push_descriptor_layout_.get();
+
         VkPipelineLayoutCreateInfo layout_create_info = {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-            .pushConstantRangeCount = 1,
+            .setLayoutCount = push_descriptor_layout != nullptr ? 1U : 0U,
+            .pSetLayouts = &push_descriptor_layout,
+            .pushConstantRangeCount = config.push_size > 0 ? 1U : 0U,
             .pPushConstantRanges = &push_constant_range,
         };
 
@@ -175,7 +206,7 @@ public:
         };
 
         VkPipelineColorBlendAttachmentState color_blend_attachment_state = {
-            .blendEnable = VK_TRUE,
+            .blendEnable = VK_FALSE,
             .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
             .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             .colorBlendOp = VK_BLEND_OP_ADD,
@@ -271,6 +302,8 @@ private:
     UniqueHandle<VkPipelineLayout> pipeline_layout_;
     /// Vulkan render pipeline.
     UniqueHandle<VkPipeline> pipeline_;
+    /// The push descriptor set layout, or null if the pipeline has none.
+    UniqueHandle<VkDescriptorSetLayout> push_descriptor_layout_;
 };
 
 } // namespace cielim::render::vk

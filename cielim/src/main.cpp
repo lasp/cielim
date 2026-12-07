@@ -4,6 +4,7 @@
 // Purpose: The program entry point.
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -13,8 +14,6 @@
 
 #include <volk/volk.h>
 #include <vulkan/vk_enum_string_helper.h>
-
-#include <vma/vk_mem_alloc.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -88,6 +87,11 @@ auto run(const std::filesystem::path& base_path) -> int {
     constexpr int WINDOW_WIDTH = 1280;
     constexpr int WINDOW_HEIGHT = 720;
 
+    // The resolution the scene is rendered at, independent of the window.
+    // TODO: Move onto the camera with the other sensor parameters.
+    constexpr uint32_t RENDER_WIDTH = 1280;
+    constexpr uint32_t RENDER_HEIGHT = 720;
+
     auto window_result = cielim::platform::Window::create(
         "cielim", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
     );
@@ -135,28 +139,15 @@ auto run(const std::filesystem::path& base_path) -> int {
 
     auto vk_swapchain = std::move(swapchain_result).value();
 
-    auto extent_width = vk_swapchain.get_extent().width;
-    auto extent_height = vk_swapchain.get_extent().height;
+    auto render_target_result
+        = cielim::render::vk::RenderTarget::create(vk_context, vk_allocator, RENDER_WIDTH, RENDER_HEIGHT);
 
-    std::optional<cielim::gpu::vk::Image> depth_buffer;
-
-    // Don't create the depth buffer yet if the swapchain is invalid, instead wait for it to be recreated.
-    if (vk_swapchain.get_handle() != nullptr) {
-        if (auto result = cielim::gpu::vk::Image::create(
-                vk_context,
-                vk_allocator,
-                VK_FORMAT_D32_SFLOAT,
-                {.width = extent_width, .height = extent_height, .depth = 1},
-                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                VK_IMAGE_ASPECT_DEPTH_BIT
-            );
-            result.has_value()) {
-            depth_buffer.emplace(std::move(result).value());
-        } else {
-            fatal_error(&window, result.error().message());
-            return EXIT_FAILURE;
-        }
+    if (!render_target_result.has_value()) {
+        fatal_error(&window, render_target_result.error().message());
+        return EXIT_FAILURE;
     }
+
+    const auto render_target = std::move(render_target_result).value();
 
     auto frame_resources_result = cielim::render::vk::FrameResources::create(vk_context, false);
 
@@ -169,37 +160,130 @@ auto run(const std::filesystem::path& base_path) -> int {
 
     const uint32_t frames_in_flight = vk_frame_resources.get_frames_in_flight();
 
-    std::filesystem::path cube_shader_path = base_path / "content" / "shaders" / "lighting.spv";
+    const std::filesystem::path shader_dir = base_path / "content" / "shaders";
 
-    auto shader_result = cielim::render::vk::Shader::create(vk_context, cube_shader_path);
+    auto scene_shader_result = cielim::render::vk::Shader::create(vk_context, shader_dir / "lighting.spv");
 
-    if (!shader_result.has_value()) {
-        fatal_error(&window, shader_result.error().message());
+    if (!scene_shader_result.has_value()) {
+        fatal_error(&window, scene_shader_result.error().message());
         return EXIT_FAILURE;
     }
 
-    auto cube_shader = std::move(shader_result).value();
+    const auto scene_shader = std::move(scene_shader_result).value();
 
-    const cielim::render::vk::PipelineConfig pipeline_config = {
-        .color_format = vk_swapchain.get_format(),
-        .depth_format = VK_FORMAT_D32_SFLOAT,
+    const std::array scene_shader_stages = {
+        cielim::render::vk::ShaderStage{
+            .stage_flag = VK_SHADER_STAGE_VERTEX_BIT, .shader_module = scene_shader, .entry_point = "VertMain"
+        },
+        cielim::render::vk::ShaderStage{
+            .stage_flag = VK_SHADER_STAGE_FRAGMENT_BIT, .shader_module = scene_shader, .entry_point = "FragMain"
+        },
+    };
+
+    const cielim::render::vk::PipelineConfig scene_pipeline_config = {
+        .color_format = cielim::render::vk::RenderTarget::RADIANCE_FORMAT,
+        .depth_format = cielim::render::vk::RenderTarget::DEPTH_FORMAT,
         .push_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
         .push_size = sizeof(cielim::render::vk::SceneDataPushConstants),
     };
 
-    std::vector<cielim::render::vk::ShaderStage> shader_stages = {
-        {.stage_flag = VK_SHADER_STAGE_VERTEX_BIT, .shader_module = cube_shader, .entry_point = "VertMain"},
-        {.stage_flag = VK_SHADER_STAGE_FRAGMENT_BIT, .shader_module = cube_shader, .entry_point = "FragMain"},
-    };
+    auto scene_pipeline_result
+        = cielim::render::vk::Pipeline::create(vk_context, scene_pipeline_config, scene_shader_stages);
 
-    auto pipeline_result = cielim::render::vk::Pipeline::create(vk_context, pipeline_config, shader_stages);
-
-    if (!pipeline_result.has_value()) {
-        fatal_error(&window, pipeline_result.error().message());
+    if (!scene_pipeline_result.has_value()) {
+        fatal_error(&window, scene_pipeline_result.error().message());
         return EXIT_FAILURE;
     }
 
-    auto vk_render_pipeline = std::move(pipeline_result).value();
+    const auto scene_pipeline = std::move(scene_pipeline_result).value();
+
+    // Each post pass reads its input image through a push descriptor.
+    constexpr std::array INPUT_IMAGE_BINDING = {
+        VkDescriptorSetLayoutBinding{
+            .binding = 0,
+            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+            .descriptorCount = 1,
+            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+        },
+    };
+
+    auto sensor_shader_result = cielim::render::vk::Shader::create(vk_context, shader_dir / "sensor.spv");
+
+    if (!sensor_shader_result.has_value()) {
+        fatal_error(&window, sensor_shader_result.error().message());
+        return EXIT_FAILURE;
+    }
+
+    const auto sensor_shader = std::move(sensor_shader_result).value();
+
+    const std::array sensor_shader_stages = {
+        cielim::render::vk::ShaderStage{
+            .stage_flag = VK_SHADER_STAGE_VERTEX_BIT, .shader_module = sensor_shader, .entry_point = "VertMain"
+        },
+        cielim::render::vk::ShaderStage{
+            .stage_flag = VK_SHADER_STAGE_FRAGMENT_BIT, .shader_module = sensor_shader, .entry_point = "FragMain"
+        },
+    };
+
+    const cielim::render::vk::PipelineConfig sensor_pipeline_config = {
+        .color_format = cielim::render::vk::RenderTarget::RADIANCE_FORMAT,
+        .depth_format = VK_FORMAT_UNDEFINED,
+        .push_stages = 0,
+        .push_size = 0,
+        .push_descriptor_bindings = INPUT_IMAGE_BINDING,
+    };
+
+    auto sensor_pipeline_result
+        = cielim::render::vk::Pipeline::create(vk_context, sensor_pipeline_config, sensor_shader_stages);
+
+    if (!sensor_pipeline_result.has_value()) {
+        fatal_error(&window, sensor_pipeline_result.error().message());
+        return EXIT_FAILURE;
+    }
+
+    const auto sensor_pipeline = std::move(sensor_pipeline_result).value();
+
+    auto gamma_shader_result = cielim::render::vk::Shader::create(vk_context, shader_dir / "gamma.spv");
+
+    if (!gamma_shader_result.has_value()) {
+        fatal_error(&window, gamma_shader_result.error().message());
+        return EXIT_FAILURE;
+    }
+
+    const auto gamma_shader = std::move(gamma_shader_result).value();
+
+    const std::array gamma_shader_stages = {
+        cielim::render::vk::ShaderStage{
+            .stage_flag = VK_SHADER_STAGE_VERTEX_BIT, .shader_module = gamma_shader, .entry_point = "VertMain"
+        },
+        cielim::render::vk::ShaderStage{
+            .stage_flag = VK_SHADER_STAGE_FRAGMENT_BIT, .shader_module = gamma_shader, .entry_point = "FragMain"
+        },
+    };
+
+    const cielim::render::vk::PipelineConfig gamma_pipeline_config = {
+        .color_format = cielim::render::vk::RenderTarget::OUTPUT_FORMAT,
+        .depth_format = VK_FORMAT_UNDEFINED,
+        .push_stages = 0,
+        .push_size = 0,
+        .push_descriptor_bindings = INPUT_IMAGE_BINDING,
+    };
+
+    auto gamma_pipeline_result
+        = cielim::render::vk::Pipeline::create(vk_context, gamma_pipeline_config, gamma_shader_stages);
+
+    if (!gamma_pipeline_result.has_value()) {
+        fatal_error(&window, gamma_pipeline_result.error().message());
+        return EXIT_FAILURE;
+    }
+
+    const auto gamma_pipeline = std::move(gamma_pipeline_result).value();
+
+    const cielim::render::vk::RenderPipelines render_pipelines = {
+        .scene_pipeline = scene_pipeline,
+        .sensor_pipeline = sensor_pipeline,
+        .gamma_pipeline = gamma_pipeline,
+    };
 
     auto frame_counter_result = cielim::render::vk::FrameCounter::create(vk_context);
 
@@ -270,10 +354,11 @@ auto run(const std::filesystem::path& base_path) -> int {
     camera.set_position({0.0f, -3.0f, 0.0f});
     camera.set_orientation(camera_yaw, camera_pitch, 0.0f);
 
-    auto view_width = static_cast<float>(extent_width);
-    auto view_height = static_cast<float>(extent_height);
+    const VkExtent2D target_extent = render_target.get_extent();
 
-    camera.set_fov_aspect(cielim::math::radians(60.0f), view_width / view_height);
+    camera.set_fov_aspect(
+        cielim::math::radians(60.0f), static_cast<float>(target_extent.width) / static_cast<float>(target_extent.height)
+    );
 
     auto view_result = cielim::render::vk::SceneView::create(
         vk_context, vk_allocator, frames_in_flight, static_cast<uint32_t>(instances.size())
@@ -335,32 +420,6 @@ auto run(const std::filesystem::path& base_path) -> int {
         if (swapchain_dirty && !window_minimized) {
             if (const auto result = vk_swapchain.recreate(vk_context, vk_surface, window); result.has_value()) {
                 swapchain_dirty = false;
-
-                extent_width = vk_swapchain.get_extent().width;
-                extent_height = vk_swapchain.get_extent().height;
-
-                // It's safe to do this because swapchain recreation already waits for the device to go idle.
-                depth_buffer.reset();
-
-                if (auto image_result = cielim::gpu::vk::Image::create(
-                        vk_context,
-                        vk_allocator,
-                        VK_FORMAT_D32_SFLOAT,
-                        {.width = extent_width, .height = extent_height, .depth = 1},
-                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                        VK_IMAGE_ASPECT_DEPTH_BIT
-                    );
-                    image_result.has_value()) {
-                    depth_buffer.emplace(std::move(image_result).value());
-                } else {
-                    fatal_error(&window, image_result.error().message());
-                    return EXIT_FAILURE;
-                }
-
-                view_width = static_cast<float>(extent_width);
-                view_height = static_cast<float>(extent_height);
-
-                camera.set_fov_aspect(cielim::math::radians(60.0f), view_width / view_height);
             }
             // Null extent is recoverable (by skipping render), so only crash if a different error was received.
             else if (result.error().errc != cielim::error::VkSwapchainError::NullExtent) {
@@ -486,8 +545,8 @@ auto run(const std::filesystem::path& base_path) -> int {
             vk_frame_resources,
             vk_frame_counter,
             frame_index,
-            vk_render_pipeline,
-            depth_buffer.value(),
+            render_target,
+            render_pipelines,
             push_constants,
             mesh_registry,
             instances

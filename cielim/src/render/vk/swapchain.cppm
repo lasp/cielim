@@ -133,7 +133,7 @@ private:
     // Only constructible through create.
     Swapchain() = default;
 
-    /// Builds the swapchain and its images, views, and semaphores.
+    /// Builds the swapchain, gets its images, and creates its views and semaphores.
     ///
     /// This is only called by `create` and `recreate`.
     auto init(const gpu::vk::Context& context, const Surface& surface, const platform::Window& window) -> Result<void> {
@@ -161,6 +161,22 @@ private:
         }
 
         const VkSurfaceCapabilitiesKHR& surface_capabilities = surface_capabilities2.surfaceCapabilities;
+
+        if ((surface_capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) {
+            return Err(
+                error::DetailedError{
+                    .errc = make_error_code(error::VkSwapchainError::MissingImageUsage),
+                    .detail = "VK_IMAGE_USAGE_TRANSFER_DST_BIT",
+                }
+            );
+        } else if ((surface_capabilities.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0) {
+            return Err(
+                error::DetailedError{
+                    .errc = make_error_code(error::VkSwapchainError::MissingImageUsage),
+                    .detail = "VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT",
+                }
+            );
+        }
 
         // Get surface formats.
 
@@ -267,7 +283,7 @@ private:
             .imageColorSpace = this->color_space_,
             .imageExtent = this->extent_,
             .imageArrayLayers = 1,
-            .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
             .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
             .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
             .presentMode = req_present_mode,
@@ -307,6 +323,9 @@ private:
         }
 
         // Create an image view for each image in the swapchain.
+        //
+        // TODO: The views aren't used but could be later for a fullscreen presentation pass (better downscaling, false
+        // color, zoom, etc.) or a debug UI.
 
         VkImageViewCreateInfo view_create_info = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,

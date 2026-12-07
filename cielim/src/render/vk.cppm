@@ -12,6 +12,7 @@ export import :mesh_registry;
 export import :pipeline;
 export import :push_constants;
 export import :recorder;
+export import :render_target;
 export import :scene_tables;
 export import :scene_view;
 export import :shader;
