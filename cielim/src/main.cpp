@@ -140,19 +140,22 @@ auto run(const std::filesystem::path& base_path) -> int {
 
     std::optional<cielim::gpu::vk::Image> depth_buffer;
 
-    if (auto result = cielim::gpu::vk::Image::create(
-            vk_context,
-            vk_allocator,
-            VK_FORMAT_D32_SFLOAT,
-            {.width = extent_width, .height = extent_height, .depth = 1},
-            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-            VK_IMAGE_ASPECT_DEPTH_BIT
-        );
-        result.has_value()) {
-        depth_buffer.emplace(std::move(result).value());
-    } else {
-        fatal_error(&window, result.error().message());
-        return EXIT_FAILURE;
+    // Don't create the depth buffer yet if the swapchain is invalid, instead wait for it to be recreated.
+    if (vk_swapchain.get_handle() != nullptr) {
+        if (auto result = cielim::gpu::vk::Image::create(
+                vk_context,
+                vk_allocator,
+                VK_FORMAT_D32_SFLOAT,
+                {.width = extent_width, .height = extent_height, .depth = 1},
+                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                VK_IMAGE_ASPECT_DEPTH_BIT
+            );
+            result.has_value()) {
+            depth_buffer.emplace(std::move(result).value());
+        } else {
+            fatal_error(&window, result.error().message());
+            return EXIT_FAILURE;
+        }
     }
 
     auto frame_resources_result = cielim::render::vk::FrameResources::create(vk_context, false);
@@ -291,56 +294,22 @@ auto run(const std::filesystem::path& base_path) -> int {
     uint64_t previous_time_ms = SDL_GetTicks();
     float delta_time = 0.0f;
 
+    bool swapchain_dirty = vk_swapchain.get_handle() == nullptr;
     bool is_running = true;
 
     while (is_running) {
-        bool skip_frame = false;
-
-        // Check for window events.
-
+        // Horizontal mouse movement captured this loop.
         float mouse_x = 0.0f;
+        // Vertical mouse movement captured this loop.
         float mouse_y = 0.0f;
 
+        // Check for window events.
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             switch (event.type) {
                 case SDL_EVENT_QUIT: is_running = false; break;
 
-                case SDL_EVENT_WINDOW_MINIMIZED: skip_frame = true; break;
-
-                case SDL_EVENT_WINDOW_RESIZED:
-                    if (const auto result = vk_swapchain.recreate(vk_context, vk_surface, window);
-                        !result.has_value() && result.error().errc != cielim::error::VkSwapchainError::NullExtent) {
-                        fatal_error(&window, result.error().message());
-                        return EXIT_FAILURE;
-                    }
-
-                    extent_width = vk_swapchain.get_extent().width;
-                    extent_height = vk_swapchain.get_extent().height;
-
-                    // It's safe to do this because swapchain recreation already waits for the device to go idle.
-                    depth_buffer.reset();
-
-                    if (auto result = cielim::gpu::vk::Image::create(
-                            vk_context,
-                            vk_allocator,
-                            VK_FORMAT_D32_SFLOAT,
-                            {.width = extent_width, .height = extent_height, .depth = 1},
-                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                            VK_IMAGE_ASPECT_DEPTH_BIT
-                        );
-                        result.has_value()) {
-                        depth_buffer.emplace(std::move(result).value());
-                    } else {
-                        fatal_error(&window, result.error().message());
-                        return EXIT_FAILURE;
-                    }
-
-                    view_width = static_cast<float>(extent_width);
-                    view_height = static_cast<float>(extent_height);
-
-                    camera.set_fov_aspect(cielim::math::radians(60.0f), view_width / view_height);
-                    break;
+                case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: swapchain_dirty = true; break;
 
                 case SDL_EVENT_KEY_DOWN:
                     if (event.key.scancode == SDL_SCANCODE_ESCAPE) {
@@ -360,7 +329,48 @@ auto run(const std::filesystem::path& base_path) -> int {
             }
         }
 
-        if (skip_frame || vk_swapchain.get_handle() == nullptr) {
+        const bool window_minimized = (SDL_GetWindowFlags(window.get_handle()) & SDL_WINDOW_MINIMIZED) != 0;
+
+        // Check if the swapchain needs to be recreated.
+        if (swapchain_dirty && !window_minimized) {
+            if (const auto result = vk_swapchain.recreate(vk_context, vk_surface, window); result.has_value()) {
+                swapchain_dirty = false;
+
+                extent_width = vk_swapchain.get_extent().width;
+                extent_height = vk_swapchain.get_extent().height;
+
+                // It's safe to do this because swapchain recreation already waits for the device to go idle.
+                depth_buffer.reset();
+
+                if (auto image_result = cielim::gpu::vk::Image::create(
+                        vk_context,
+                        vk_allocator,
+                        VK_FORMAT_D32_SFLOAT,
+                        {.width = extent_width, .height = extent_height, .depth = 1},
+                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                        VK_IMAGE_ASPECT_DEPTH_BIT
+                    );
+                    image_result.has_value()) {
+                    depth_buffer.emplace(std::move(image_result).value());
+                } else {
+                    fatal_error(&window, image_result.error().message());
+                    return EXIT_FAILURE;
+                }
+
+                view_width = static_cast<float>(extent_width);
+                view_height = static_cast<float>(extent_height);
+
+                camera.set_fov_aspect(cielim::math::radians(60.0f), view_width / view_height);
+            }
+            // Null extent is recoverable (by skipping render), so only crash if a different error was received.
+            else if (result.error().errc != cielim::error::VkSwapchainError::NullExtent) {
+                fatal_error(&window, result.error().message());
+                return EXIT_FAILURE;
+            }
+        }
+
+        // Skip rendering if the swapchain can't currently be rendered to.
+        if (window_minimized || vk_swapchain.get_handle() == nullptr) {
             constexpr uint32_t STALL_DELAY = 8;
             SDL_Delay(STALL_DELAY); // Wait a bit to reduce CPU usage when not rendering.
             continue;
@@ -470,21 +480,28 @@ auto run(const std::filesystem::path& base_path) -> int {
             .view_info_address = view_info_address_result.value(),
         };
 
-        if (const auto result = cielim::render::vk::Recorder::draw_frame(
-                vk_context,
-                vk_swapchain,
-                vk_frame_resources,
-                vk_frame_counter,
-                frame_index,
-                vk_render_pipeline,
-                depth_buffer.value(),
-                push_constants,
-                mesh_registry,
-                instances
-            );
-            !result.has_value()) {
-            fatal_error(&window, result.error().message());
+        auto draw_result = cielim::render::vk::Recorder::draw_frame(
+            vk_context,
+            vk_swapchain,
+            vk_frame_resources,
+            vk_frame_counter,
+            frame_index,
+            vk_render_pipeline,
+            depth_buffer.value(),
+            push_constants,
+            mesh_registry,
+            instances
+        );
+
+        if (!draw_result.has_value()) {
+            fatal_error(&window, draw_result.error().message());
             return EXIT_FAILURE;
+        }
+
+        const auto draw_status = std::move(draw_result).value();
+
+        if (draw_status != cielim::render::vk::RenderStatus::Success) {
+            swapchain_dirty = true;
         }
     }
 

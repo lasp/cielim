@@ -30,6 +30,18 @@ import :swapchain;
 
 export namespace cielim::render::vk {
 
+/// The status outcome of a render.
+enum class RenderStatus : std::uint8_t {
+    /// The render happened with no issues.
+    Success,
+    /// The swapchain to which the frame was to be presented is empty.
+    SwapchainEmpty,
+    /// The swapchain to which the frame was to be presented is out of date.
+    SwapchainOutOfDate,
+    /// The swapchain to which the frame was to be presented is suboptimal.
+    SwapchainSubOptimal,
+};
+
 /// Records and submits a frame's rendering commands using Vulkan objects.
 class Recorder {
 public:
@@ -70,7 +82,15 @@ public:
         const SceneDataPushConstants& scene_data_addresses,
         const MeshRegistry& mesh_registry,
         const std::span<const snapshot::Instance> instances
-    ) -> Result<void> {
+    ) -> Result<RenderStatus> {
+        // This is used to determine the status of the render and is returned at the end.
+        auto status = RenderStatus::Success;
+
+        // Check that the swapchain is actually valid before rendering.
+        if (swapchain.get_handle() == nullptr) {
+            return RenderStatus::SwapchainEmpty;
+        }
+
         const VkDevice vk_device_handle = context.get_device();
 
         // We use the first queue in the queue family.
@@ -96,12 +116,15 @@ public:
         // If the swapchain is out of date, skip the frame and try again.
         if (image_acquire_result == VK_ERROR_OUT_OF_DATE_KHR) {
             utils::log::warn("Swapchain is out of date on acquire, skipping frame");
-            return {};
+            return RenderStatus::SwapchainOutOfDate;
         }
-        // Only warn with suboptimal and keep rendering afterward.
+        // If the swapchain is suboptimal, only warn and continue rendering.
         if (image_acquire_result == VK_SUBOPTIMAL_KHR) {
             utils::log::warn("Swapchain is suboptimal on acquire");
-        } else if (image_acquire_result != VK_SUCCESS) {
+            status = RenderStatus::SwapchainSubOptimal;
+        }
+        // Return an error otherwise.
+        else if (image_acquire_result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkSwapchainError::AcquireImageError),
@@ -393,10 +416,18 @@ public:
 
         const auto present_result = vkQueuePresentKHR(graphics_queue, &present_info);
 
-        // If the swapchain is out of date, give a warning and continue.
-        if (present_result == VK_ERROR_OUT_OF_DATE_KHR || present_result == VK_SUBOPTIMAL_KHR) {
-            utils::log::warn("Swapchain is out of date or suboptimal on present");
-        } else if (present_result != VK_SUCCESS) {
+        // If the swapchain is out of date, warn and continue rendering.
+        if (present_result == VK_ERROR_OUT_OF_DATE_KHR) {
+            utils::log::warn("Swapchain is out of date on present");
+            status = RenderStatus::SwapchainOutOfDate;
+        }
+        // If the swapchain is suboptimal, only warn and continue rendering.
+        else if (present_result == VK_SUBOPTIMAL_KHR) {
+            utils::log::warn("Swapchain is suboptimal on present");
+            status = RenderStatus::SwapchainSubOptimal;
+        }
+        // Return an error otherwise.
+        else if (present_result != VK_SUCCESS) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkRenderError::QueuePresentError),
@@ -405,7 +436,7 @@ public:
             );
         }
 
-        return {};
+        return status;
     }
 
 private:
