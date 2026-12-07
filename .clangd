@@ -1,6 +1,5 @@
 CompileFlags:
   Add: [
-    -std=c++23,
     -Wno-experimental-header-units, # Disable experimental module warnings
     -Wall,
     -Wextra,
