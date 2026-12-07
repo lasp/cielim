@@ -135,6 +135,26 @@ auto run(const std::filesystem::path& base_path) -> int {
 
     auto vk_swapchain = std::move(swapchain_result).value();
 
+    auto extent_width = vk_swapchain.get_extent().width;
+    auto extent_height = vk_swapchain.get_extent().height;
+
+    std::optional<cielim::gpu::vk::Image> depth_buffer;
+
+    if (auto result = cielim::gpu::vk::Image::create(
+            vk_context,
+            vk_allocator,
+            VK_FORMAT_D32_SFLOAT,
+            {.width = extent_width, .height = extent_height, .depth = 1},
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            VK_IMAGE_ASPECT_DEPTH_BIT
+        );
+        result.has_value()) {
+        depth_buffer.emplace(std::move(result).value());
+    } else {
+        fatal_error(&window, result.error().message());
+        return EXIT_FAILURE;
+    }
+
     auto frame_resources_result = cielim::render::vk::FrameResources::create(vk_context, false);
 
     if (!frame_resources_result.has_value()) {
@@ -157,18 +177,19 @@ auto run(const std::filesystem::path& base_path) -> int {
 
     auto cube_shader = std::move(shader_result).value();
 
+    const cielim::render::vk::PipelineConfig pipeline_config = {
+        .color_format = vk_swapchain.get_format(),
+        .depth_format = VK_FORMAT_D32_SFLOAT,
+        .push_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        .push_size = sizeof(cielim::render::vk::SceneDataPushConstants),
+    };
+
     std::vector<cielim::render::vk::ShaderStage> shader_stages = {
         {.stage_flag = VK_SHADER_STAGE_VERTEX_BIT, .shader_module = cube_shader, .entry_point = "VertMain"},
         {.stage_flag = VK_SHADER_STAGE_FRAGMENT_BIT, .shader_module = cube_shader, .entry_point = "FragMain"},
     };
 
-    auto pipeline_result = cielim::render::vk::Pipeline::create(
-        vk_context,
-        vk_swapchain,
-        shader_stages,
-        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-        sizeof(cielim::render::vk::SceneDataPushConstants)
-    );
+    auto pipeline_result = cielim::render::vk::Pipeline::create(vk_context, pipeline_config, shader_stages);
 
     if (!pipeline_result.has_value()) {
         fatal_error(&window, pipeline_result.error().message());
@@ -246,8 +267,8 @@ auto run(const std::filesystem::path& base_path) -> int {
     camera.set_position({0.0f, -3.0f, 0.0f});
     camera.set_orientation(camera_yaw, camera_pitch, 0.0f);
 
-    auto view_width = static_cast<float>(vk_swapchain.get_extent().width);
-    auto view_height = static_cast<float>(vk_swapchain.get_extent().height);
+    auto view_width = static_cast<float>(extent_width);
+    auto view_height = static_cast<float>(extent_height);
 
     camera.set_fov_aspect(cielim::math::radians(60.0f), view_width / view_height);
 
@@ -294,8 +315,29 @@ auto run(const std::filesystem::path& base_path) -> int {
                         return EXIT_FAILURE;
                     }
 
-                    view_width = static_cast<float>(vk_swapchain.get_extent().width);
-                    view_height = static_cast<float>(vk_swapchain.get_extent().height);
+                    extent_width = vk_swapchain.get_extent().width;
+                    extent_height = vk_swapchain.get_extent().height;
+
+                    // It's safe to do this because swapchain recreation already waits for the device to go idle.
+                    depth_buffer.reset();
+
+                    if (auto result = cielim::gpu::vk::Image::create(
+                            vk_context,
+                            vk_allocator,
+                            VK_FORMAT_D32_SFLOAT,
+                            {.width = extent_width, .height = extent_height, .depth = 1},
+                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                            VK_IMAGE_ASPECT_DEPTH_BIT
+                        );
+                        result.has_value()) {
+                        depth_buffer.emplace(std::move(result).value());
+                    } else {
+                        fatal_error(&window, result.error().message());
+                        return EXIT_FAILURE;
+                    }
+
+                    view_width = static_cast<float>(extent_width);
+                    view_height = static_cast<float>(extent_height);
 
                     camera.set_fov_aspect(cielim::math::radians(60.0f), view_width / view_height);
                     break;
@@ -435,6 +477,7 @@ auto run(const std::filesystem::path& base_path) -> int {
                 vk_frame_counter,
                 frame_index,
                 vk_render_pipeline,
+                depth_buffer.value(),
                 push_constants,
                 mesh_registry,
                 instances

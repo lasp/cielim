@@ -276,6 +276,30 @@ struct ErrorType<VkBufferError> {
     }
 };
 
+enum class VkImageError : std::uint8_t {
+    InvalidMipCount,
+    ImageCreateError,
+    ImageViewCreateError,
+};
+
+template <>
+struct ErrorType<VkImageError> {
+    static constexpr bool IS_ERROR = true;
+    static constexpr std::string_view CATEGORY_NAME = "VkImageError";
+
+    static auto message(const VkImageError error) -> std::string_view {
+        using enum VkImageError;
+
+        switch (error) {
+            case InvalidMipCount: return "invalid mip count";
+            case ImageCreateError: return "failed to allocate image memory";
+            case ImageViewCreateError: return "failed to create image view";
+        }
+
+        return "unknown image error";
+    }
+};
+
 enum class VkSwapchainError : std::uint8_t {
     SurfaceCapabilitiesError,
     SurfaceFormatsError,

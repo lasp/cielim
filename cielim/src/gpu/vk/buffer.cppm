@@ -57,7 +57,7 @@ public:
         const Context& context,
         const Allocator& allocator,
         const VkDeviceSize size,
-        const VkBufferUsageFlags usage_flags = {},
+        const VkBufferUsageFlags usage_flags,
         const VmaAllocationCreateFlags alloc_flags = {},
         const VmaMemoryUsage memory_usage = VMA_MEMORY_USAGE_AUTO
     ) -> Result<Buffer> {

@@ -54,6 +54,7 @@ public:
     /// @param frame_counter The frame counter used to pace this stream's frames and reuse of its frame resources.
     /// @param frame_index The current frame index.
     /// @param render_pipeline The pipeline to be used for rendering.
+    /// @param depth_buffer The image to use as the depth buffer.
     /// @param scene_data_addresses Push constant struct containing scene data device addresses.
     /// @param mesh_registry The mesh registry from which the meshes to be rendered are pulled.
     /// @param instances The list of instances to render.
@@ -65,6 +66,7 @@ public:
         FrameCounter& frame_counter,
         const uint32_t frame_index,
         const Pipeline& render_pipeline,
+        const gpu::vk::Image& depth_buffer,
         const SceneDataPushConstants& scene_data_addresses,
         const MeshRegistry& mesh_registry,
         const std::span<const snapshot::Instance> instances
@@ -96,7 +98,7 @@ public:
             utils::log::warn("Swapchain is out of date on acquire, skipping frame");
             return {};
         }
-        // Only warn with suboptimal and keep rendering afterwards.
+        // Only warn with suboptimal and keep rendering afterward.
         if (image_acquire_result == VK_SUBOPTIMAL_KHR) {
             utils::log::warn("Swapchain is suboptimal on acquire");
         } else if (image_acquire_result != VK_SUCCESS) {
@@ -177,7 +179,9 @@ public:
             );
         }
 
-        // Transition the image to color write.
+        // Set up color and depth rendering attachments.
+
+        // Transition the color image to color write.
         transition_image_layout(
             command_buffer,
             swapchain_image,
@@ -186,20 +190,45 @@ public:
             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             {},
             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT
         );
 
-        // Set up basic rendering information.
+        // The clear color is set to black with an alpha of 1.0f.
+        VkClearColorValue clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
 
-        VkClearValue clear_color = {{0.0f, 0.0f, 0.0f, 0.0f}};
-
-        VkRenderingAttachmentInfo rendering_attachment_info = {
+        VkRenderingAttachmentInfo color_attachment_info = {
             .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
             .imageView = swapchain_view,
             .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
             .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-            .clearValue = clear_color,
+            .clearValue = {.color = clear_color},
+        };
+
+        // Transition the depth image to depth attachment.
+        transition_image_layout(
+            command_buffer,
+            depth_buffer.get_image(),
+            VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT,
+            VK_IMAGE_ASPECT_DEPTH_BIT
+        );
+
+        // The clear depth is set to 0.0f, i.e., the far-plane value.
+        VkClearDepthStencilValue clear_depth = {.depth = 0.0f, .stencil = 0};
+
+        VkRenderingAttachmentInfo depth_attachment_info = {
+            .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView = depth_buffer.get_view(),
+            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE, // This could be changed to STORE if sampling is later added.
+            .clearValue = {.depthStencil = clear_depth},
         };
 
         VkExtent2D req_extent = swapchain.get_extent();
@@ -209,7 +238,8 @@ public:
             .renderArea = {.offset = {.x = 0, .y = 0}, .extent = req_extent},
             .layerCount = 1,
             .colorAttachmentCount = 1,
-            .pColorAttachments = &rendering_attachment_info,
+            .pColorAttachments = &color_attachment_info,
+            .pDepthAttachment = &depth_attachment_info,
         };
 
         vkCmdBeginRendering(command_buffer, &rendering_info);
@@ -285,7 +315,8 @@ public:
             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
             VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
-            {}
+            {},
+            VK_IMAGE_ASPECT_COLOR_BIT
         );
 
         if (const auto result = vkEndCommandBuffer(command_buffer); result != VK_SUCCESS) {
@@ -388,16 +419,17 @@ private:
     /// @param src_access_mask The access types that must complete before the transition occurs.
     /// @param dst_stage_mask The pipeline stage(s) that must wait for the transition to complete before proceeding.
     /// @param dst_access_mask The access types that must wait for the transition to complete.
+    /// @param aspect_flags The type of data contained in the image being transitioned.
     static auto transition_image_layout(
         const VkCommandBuffer command_buffer,
         const VkImage image,
         const VkImageLayout old_layout,
         const VkImageLayout new_layout,
-        const VkPipelineStageFlagBits2 src_stage_mask,
+        const VkPipelineStageFlags2 src_stage_mask,
         const VkAccessFlags2 src_access_mask,
-        const VkPipelineStageFlagBits2 dst_stage_mask,
-        const VkAccessFlags2 dst_access_mask
-
+        const VkPipelineStageFlags2 dst_stage_mask,
+        const VkAccessFlags2 dst_access_mask,
+        const VkImageAspectFlags aspect_flags
     ) -> void {
         VkImageMemoryBarrier2 barrier = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -411,9 +443,9 @@ private:
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image = image,
             .subresourceRange = {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .aspectMask = aspect_flags,
                 .baseMipLevel = 0,
-                .levelCount = 1,
+                .levelCount = 1, // TODO: This needs to be changed when multiple mipped textures are supported.
                 .baseArrayLayer = 0,
                 .layerCount = 1,
             },

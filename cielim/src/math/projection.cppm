@@ -10,6 +10,8 @@ export module cielim.math:projection;
 
 import :tensors;
 
+constexpr float MINIMUM_NEAR_CLIP = 0.0001f;
+
 export namespace cielim::math {
 
 /// Constructs a right-handed, infinite-far-plane, reverse-Z perspective projection matrix.
@@ -21,10 +23,10 @@ export namespace cielim::math {
 /// @param z_near Distance from the camera to the near clipping plane in meters which must be positive.
 /// @return The perspective projection matrix.
 [[nodiscard]] auto perspective_infinite_reverse_z(const float fov_x, const float fov_y, const float z_near) -> Mat4 {
-    float effective_z_near = 0.0f;
+    float effective_z_near = MINIMUM_NEAR_CLIP;
 
     // Make sure they didn't put in a faulty value.
-    if (z_near > 0.0f) {
+    if (z_near > MINIMUM_NEAR_CLIP) {
         effective_z_near = z_near;
     }
 
@@ -50,10 +52,10 @@ export namespace cielim::math {
 /// @return The perspective projection matrix.
 [[nodiscard]] auto perspective_infinite_reverse_z_aspect(const float aspect, const float fov_y, const float z_near)
     -> Mat4 {
-    float effective_z_near = 0.0f;
+    float effective_z_near = MINIMUM_NEAR_CLIP;
 
     // Make sure they didn't put in a faulty value.
-    if (z_near > 0.0f) {
+    if (z_near > MINIMUM_NEAR_CLIP) {
         effective_z_near = z_near;
     }
 

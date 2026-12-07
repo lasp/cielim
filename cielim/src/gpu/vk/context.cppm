@@ -397,6 +397,23 @@ private:
                 continue;
             }
 
+            constexpr VkFormat REQ_FORMAT = VK_FORMAT_D32_SFLOAT;
+            constexpr VkFormatFeatureFlags2 DEPTH_FEATURE = VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT;
+
+            VkFormatProperties3 fmt_properties3 = {
+                .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3,
+            };
+            VkFormatProperties2 fmt_properties2 = {
+                .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2,
+                .pNext = &fmt_properties3,
+            };
+            vkGetPhysicalDeviceFormatProperties2(device, REQ_FORMAT, &fmt_properties2);
+
+            // Reject devices that do not support 32-bit float depth testing with optimally tiled textures.
+            if ((fmt_properties3.optimalTilingFeatures & DEPTH_FEATURE) != DEPTH_FEATURE) {
+                continue;
+            }
+
             uint32_t num_queue_families = 0;
             vkGetPhysicalDeviceQueueFamilyProperties2(device, &num_queue_families, nullptr);
 

@@ -13,6 +13,7 @@ export module cielim.snapshot:camera;
 import cielim.math;
 
 constexpr float DEFAULT_FOV = cielim::math::radians(90.0f);
+constexpr float DEFAULT_NEAR_CLIP = 0.1f;
 
 export namespace cielim::snapshot {
 
@@ -199,7 +200,7 @@ private:
     /// Whether the projection derives the horizontal field of view from `aspect_`.
     bool use_aspect_ = true;
     /// Distance from the camera to the near clipping plane in meters.
-    float near_plane_distance_ = 0.0f;
+    float near_plane_distance_ = DEFAULT_NEAR_CLIP;
 };
 
 } // namespace cielim::snapshot

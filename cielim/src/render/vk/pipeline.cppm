@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Laboratory for Atmospheric and Space Physics
 // SPDX-License-Identifier: GPL-3.0+
 
-// Purpose: The render pipeline and the shader stages from which it is built.
+// Purpose: The render pipeline as well as the config and shader stages from which it is built.
 
 module;
 
@@ -22,9 +22,20 @@ import cielim.handle;
 import cielim.result;
 import cielim.utils;
 import :shader;
-import :swapchain;
 
 export namespace cielim::render::vk {
+
+/// Configuration settings for a pipeline.
+struct PipelineConfig {
+    /// The image format for the color output.
+    VkFormat color_format;
+    /// The image format for the depth buffer.
+    VkFormat depth_format;
+    /// The shader stages that should receive push constants.
+    VkShaderStageFlags push_stages;
+    /// The size in bytes of the push constants that shaders should receive.
+    uint32_t push_size;
+};
 
 /// A single programmable shader stage of a pipeline.
 struct ShaderStage {
@@ -54,7 +65,6 @@ public:
         if (pipeline_layout_) {
             vkDestroyPipelineLayout(this->vk_device_handle_, pipeline_layout_.get(), nullptr);
         }
-
         if (pipeline_) {
             vkDestroyPipeline(this->vk_device_handle_, pipeline_.get(), nullptr);
         }
@@ -65,30 +75,24 @@ public:
     /// Vulkan pipelines are immutable, so changing any of its state requires creating a new pipeline.
     ///
     /// @param context The Vulkan context.
-    /// @param swapchain The swapchain the pipeline should render to.
+    /// @param config The configuration settings for the pipeline.
     /// @param stages List of shader stages to include in the pipeline.
-    /// @param push_stages Shader stages that should receive push constants.
-    /// @param push_size Size in bytes of the push constants that shaders should receive.
     /// @return A `Pipeline` object on success or an error on failure.
-    static auto create(
-        const gpu::vk::Context& context,
-        const Swapchain& swapchain,
-        const std::span<const ShaderStage> stages,
-        const VkShaderStageFlags push_stages,
-        const uint32_t push_size
-    ) -> Result<Pipeline> {
+    static auto
+    create(const gpu::vk::Context& context, const PipelineConfig& config, const std::span<const ShaderStage> stages)
+        -> Result<Pipeline> {
         Pipeline pipeline;
 
         pipeline.vk_device_handle_ = context.get_device(); // This is specifically a non-owning (borrow) handle.
 
         // Specify shader uniform data layout.
 
-        pipeline.push_stages_ = push_stages;
+        pipeline.push_stages_ = config.push_stages;
 
         VkPushConstantRange push_constant_range = {
-            .stageFlags = push_stages,
+            .stageFlags = config.push_stages,
             .offset = 0,
-            .size = push_size,
+            .size = config.push_size,
         };
 
         VkPipelineLayoutCreateInfo layout_create_info = {
@@ -161,6 +165,15 @@ public:
             .sampleShadingEnable = VK_FALSE,
         };
 
+        VkPipelineDepthStencilStateCreateInfo depth_state = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            .depthTestEnable = static_cast<VkBool32>(config.depth_format != VK_FORMAT_UNDEFINED),
+            .depthWriteEnable = static_cast<VkBool32>(config.depth_format != VK_FORMAT_UNDEFINED),
+            .depthCompareOp = VK_COMPARE_OP_GREATER, // Far-plane maps to 0.0f in reverse-Z projection.
+            .depthBoundsTestEnable = VK_FALSE,
+            .stencilTestEnable = VK_FALSE,
+        };
+
         VkPipelineColorBlendAttachmentState color_blend_attachment_state = {
             .blendEnable = VK_TRUE,
             .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
@@ -189,24 +202,24 @@ public:
             .pDynamicStates = dynamic_states.data(),
         };
 
-        VkFormat req_format = swapchain.get_format();
-
         VkPipelineRenderingCreateInfo pipeline_rendering_state = {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
             .colorAttachmentCount = 1,
-            .pColorAttachmentFormats = &req_format,
+            .pColorAttachmentFormats = &config.color_format,
+            .depthAttachmentFormat = config.depth_format,
         };
 
         VkGraphicsPipelineCreateInfo pipeline_info = {
             .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = &pipeline_rendering_state,
-            .stageCount = 2,
+            .stageCount = static_cast<uint32_t>(stages.size()),
             .pStages = shader_stages.data(),
             .pVertexInputState = &vertex_input_state,
             .pInputAssemblyState = &input_assembly_state,
             .pViewportState = &viewport_state,
             .pRasterizationState = &rasterization_state,
             .pMultisampleState = &multisample_state,
+            .pDepthStencilState = &depth_state,
             .pColorBlendState = &color_blend_state,
             .pDynamicState = &dynamic_state,
             .layout = pipeline.pipeline_layout_.get(),
