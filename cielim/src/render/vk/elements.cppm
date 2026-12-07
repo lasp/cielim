@@ -58,6 +58,12 @@ struct SceneInfo {
     VkDeviceAddress instances_address{};
     /// Number of instances in the scene.
     uint32_t instance_count{};
+    /// The (shortest to longest) sample wavelengths in meters.
+    math::Vec3 wavelengths{};
+    /// The inverse energy of the sample wavelengths in inverse Joules.
+    math::Vec3 inv_energy{};
+    /// Solar irradiance at 1 AU at the sample wavelengths in Watts per cubic meters.
+    math::Vec3 solar_irradiance_au{};
 };
 
 /// Transforms for an individual instance relative to the associated camera of a view.
@@ -68,10 +74,30 @@ struct InstanceTransform {
     math::Mat3x4 world_to_object{};
 };
 
+/// Camera parameters.
+struct CameraInfo {
+    /// The exposure time of the camera in seconds.
+    float exposure_time{};
+    /// The transmission of the sample wavelengths through the lens [0, 1].
+    math::Vec3 transmission{};
+    /// The geometric etendue of the camera in square meters steradians.
+    float geometric_etendue{};
+    /// The quantum efficiency of the sample wavelengths for three channels (row per channel, column per wavelength).
+    math::Mat3 qe_matrix{};
+    /// The correction factor to apply to quantum efficiency integration.
+    float correction_factor{};
+    /// The inverse full well capacity of the camera sensor in inverse electrons.
+    float inv_full_well_capacity{};
+    /// The inverse gamma to apply to the image data.
+    float inv_gamma{};
+};
+
 /// Information specific to a view of the scene.
 struct ViewInfo {
     /// Address of the GPU list of instance transforms.
     VkDeviceAddress instance_transforms_address{};
+    /// Parameters for the view's attached camera.
+    CameraInfo camera_info{};
     /// Transformation matrix that converts camera-relative world space coordinates to clip space.
     math::Mat4 view_projection{};
     /// Position of the sun in camera-relative world space.

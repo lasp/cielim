@@ -22,4 +22,12 @@ struct SceneDataPushConstants {
     VkDeviceAddress view_info_address{};
 };
 
+/// Device addresses of the buffers needed for post-processing.
+struct PostProcessPushConstants {
+    /// Address to the buffer containing global scene data.
+    VkDeviceAddress scene_info_address{};
+    /// Address to the buffer containing all individual view info.
+    VkDeviceAddress view_info_address{};
+};
+
 } // namespace cielim::render::vk

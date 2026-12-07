@@ -93,6 +93,12 @@ public struct SceneInfo {
     public InstanceInfo* instances_address;
     /// Number of instances in the scene.
     public uint instance_count;
+    /// The (shortest to longest) sample wavelengths in meters.
+    public float3 wavelengths;
+    /// The inverse energy of the sample wavelengths in inverse Joules.
+    public float3 inv_energy;
+    /// Solar irradiance at 1 AU at the sample wavelengths in Watts per cubic meters.
+    public float3 solar_irradiance_au;
 };
 
 /// Transforms for an individual instance relative to the associated camera of a view.
@@ -103,10 +109,30 @@ public struct InstanceTransform {
     public float3x4 world_to_object;
 };
 
+/// Camera parameters.
+public struct CameraInfo {
+    /// The exposure time of the camera in seconds.
+    public float exposure_time;
+    /// The transmission of the sample wavelengths through the lens [0, 1].
+    public float3 transmission;
+    /// The geometric etendue of the camera in square meters steradians.
+    public float geometric_etendue;
+    /// The quantum efficiency of the sample wavelengths for three channels (row per channel, column per wavelength).
+    public float3x3 qe_matrix;
+    /// The correction factor to apply to quantum efficiency integration.
+    public float correction_factor;
+    /// The inverse full well capacity of the camera sensor in inverse electrons.
+    public float inv_full_well_capacity;
+    /// The inverse gamma to apply to the image data.
+    public float inv_gamma;
+};
+
 /// Information specific to a view of the scene.
 public struct ViewInfo {
     /// Address of the GPU list of instance transforms.
     public InstanceTransform* instance_transforms_address;
+    /// Parameters for the view's attached camera.
+    public CameraInfo camera_info;
     /// Transformation matrix that converts camera-relative world space coordinates to clip space.
     public float4x4 view_projection;
     /// Position of the sun in camera-relative world space.

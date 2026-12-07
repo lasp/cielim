@@ -12,10 +12,35 @@ export module cielim.snapshot:camera;
 
 import cielim.math;
 
-constexpr float DEFAULT_FOV = cielim::math::radians(90.0f);
-constexpr float DEFAULT_NEAR_CLIP = 0.1f;
-
 export namespace cielim::snapshot {
+
+/// Contains optical parameters for a camera.
+struct OpticsParams {
+    /// The exposure time of the camera in seconds.
+    float exposure_time = DEFAULT_EXPOSURE;
+    /// The lens transmittance of sample wavelengths.
+    math::Vec3 transmission = {1.0f, 1.0f, 1.0f};
+    /// The aperture radius of the camera in meters.
+    float aperture_radius = DEFAULT_APERTURE;
+    /// The focal length of the camera in meters.
+    float focal_length = DEFAULT_FOCAL;
+    /// The quantum efficiency of the sample wavelengths for the three channels.
+    math::Mat3 qe_matrix = math::Mat3(math::Vec3(1.0f), math::Vec3(1.0f), math::Vec3(1.0f));
+    /// The correction factor to apply to quantum efficiency integration.
+    float correction_factor = 1.0f;
+    /// The full well capacity of the camera sensor in electrons.
+    uint32_t full_well_capacity = DEFAULT_WELL_CAP;
+    /// The gamma of the camera.
+    float gamma = DEFAULT_GAMMA;
+
+private:
+    // These defaults are typical parameters for a modern 24MP 35mm digital camera w/ 90 fov.
+    static constexpr float DEFAULT_EXPOSURE = 1e-3f;
+    static constexpr float DEFAULT_APERTURE = 3.2e-3f;
+    static constexpr float DEFAULT_FOCAL = 1.8e-2f;
+    static constexpr uint32_t DEFAULT_WELL_CAP = 50'000;
+    static constexpr float DEFAULT_GAMMA = 2.2f;
+};
 
 /// Navigates the scene and provides view and projection matrices.
 ///
@@ -100,6 +125,23 @@ public:
         this->up_vec_ = math::normalize(this->orientation_ * math::Vec3(0.0f, 0.0f, 1.0f));
     }
 
+    /// Sets the horizontal and vertical resolution of the camera in pixels.
+    ///
+    /// The minimum resolution is 6x6.
+    auto set_resolution(const uint32_t width, const uint32_t height) -> void {
+        constexpr uint32_t MIN_SIZE = 6;
+        if (width > MIN_SIZE) {
+            this->resolution_width_ = width;
+        } else {
+            this->resolution_width_ = MIN_SIZE;
+        }
+        if (height > MIN_SIZE) {
+            this->resolution_height_ = height;
+        } else {
+            this->resolution_height_ = MIN_SIZE;
+        }
+    }
+
     /// Sets independent horizontal and vertical fields of view in radians.
     ///
     /// This turns off the aspect ratio, so the projection uses both angles as given.
@@ -109,15 +151,13 @@ public:
         this->use_aspect_ = false;
     }
 
-    /// Sets the field of view from a vertical angle and an aspect ratio.
+    /// Sets the field of view from a vertical angle and sets projection to use aspect ratio.
     ///
-    /// The horizontal field of view is derived from the aspect ratio.
+    /// The aspect ratio is derived from the camera resolution.
     ///
     /// @param fov Vertical field of view in radians.
-    /// @param aspect Width-to-height aspect ratio.
-    auto set_fov_aspect(const float fov, const float aspect) -> void {
+    auto set_fov_aspect(const float fov) -> void {
         this->fov_y_ = fov;
-        this->aspect_ = aspect;
         this->use_aspect_ = true;
     }
 
@@ -151,7 +191,8 @@ public:
         if (!this->use_aspect_) {
             return math::perspective_infinite_reverse_z(this->fov_x_, this->fov_y_, this->near_plane_distance_);
         }
-        return math::perspective_infinite_reverse_z_aspect(this->aspect_, this->fov_y_, this->near_plane_distance_);
+        const float aspect = static_cast<float>(this->resolution_width_) / static_cast<float>(this->resolution_height_);
+        return math::perspective_infinite_reverse_z_aspect(aspect, this->fov_y_, this->near_plane_distance_);
     }
 
     /// Returns the absolute position in the global inertial frame in meters.
@@ -174,12 +215,26 @@ public:
         return this->up_vec_;
     }
 
+    /// Returns the horizontal and vertical resolution in pixels.
+    [[nodiscard]] auto get_resolution() const -> std::pair<uint32_t, uint32_t> {
+        return std::make_pair(this->resolution_width_, this->resolution_height_);
+    }
+
     /// Returns the horizontal and vertical fov in radians.
     ///
-    /// The horizontal fov is stale if `set_fov_aspect` was used to set the camera's fov.
+    /// If aspect mode is enabled, the horizontal fov is derived from the resolution.
     [[nodiscard]] auto get_fov() const -> std::pair<float, float> {
+        if (this->use_aspect_) {
+            const float aspect
+                = static_cast<float>(this->resolution_width_) / static_cast<float>(this->resolution_height_);
+            const float fov_x = 2 * math::atan(math::tan(this->fov_y_ / 2.0f) * aspect);
+            return std::make_pair(fov_x, this->fov_y_);
+        }
         return std::make_pair(this->fov_x_, this->fov_y_);
     }
+
+    /// The camera's lens and sensor parameters.
+    OpticsParams optics_;
 
 private:
     /// Position in the global inertial frame in meters.
@@ -191,13 +246,20 @@ private:
     /// Normalized up direction.
     math::Vec3 up_vec_ = math::Vec3(0.0f, 0.0f, 1.0f);
 
+    static constexpr uint32_t DEFAULT_RESOLUTION_W = 1024;
+    static constexpr uint32_t DEFAULT_RESOLUTION_H = 1024;
+    static constexpr float DEFAULT_FOV = math::radians(90.0f);
+    static constexpr float DEFAULT_NEAR_CLIP = 0.1f;
+
+    /// The horizontal resolution of the camera in pixels.
+    uint32_t resolution_width_ = DEFAULT_RESOLUTION_W;
+    /// The vertical resolution of the camera in pixels.
+    uint32_t resolution_height_ = DEFAULT_RESOLUTION_H;
     /// Horizontal field of view in radians, used only when `use_aspect_` is false.
     float fov_x_ = DEFAULT_FOV;
     /// Vertical field of view in radians.
     float fov_y_ = DEFAULT_FOV;
-    /// Width-to-height aspect ratio, used only when `use_aspect_` is true.
-    float aspect_ = 1.0f;
-    /// Whether the projection derives the horizontal field of view from `aspect_`.
+    /// Whether the projection derives the horizontal field of view from the resolution.
     bool use_aspect_ = true;
     /// Distance from the camera to the near clipping plane in meters.
     float near_plane_distance_ = DEFAULT_NEAR_CLIP;

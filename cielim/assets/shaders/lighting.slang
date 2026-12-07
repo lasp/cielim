@@ -10,6 +10,13 @@ import ray;
 [[vk::push_constant]]
 SceneDataPushConstants pc;
 
+/// One astronomical unit in meters.
+static const float AU = 1.496e11f;
+/// The reciprocal of pi.
+static const float INV_PI = 0.31830988618f;
+/// The surface lambertian albedo; this is fixed until materials are added.
+static const float ALBEDO = 1.0f;
+
 /// Vertex data passed from the vertex shader to the fragment shader.
 struct VertexOutput {
     /// Position of the vertex in clip space.
@@ -51,6 +58,7 @@ VertexOutput VertMain(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstance
 /// @return The fragment's color.
 [shader("fragment")]
 float4 FragMain(VertexOutput vert_info) : SV_Target {
+    const SceneInfo scene = *pc.scene_info_address;
     const ViewInfo view = *pc.view_info_address;
 
     float3 n_normal = normalize(vert_info.normal);
@@ -93,7 +101,11 @@ float4 FragMain(VertexOutput vert_info) : SV_Target {
 
     const float lit = is_occluded(*pc.geometry_info_address, *pc.scene_info_address, view, shadow_ray) ? 0.0f : 1.0f;
 
-    const float lambert = 0.3183f * n_dot_sun_dir * lit;
+    // Scale the 1 AU solar irradiance to the surface's distance from the sun.
+    const float au_over_distance = AU / length(to_sun);
+    const float3 irradiance = scene.solar_irradiance_au * (au_over_distance * au_over_distance);
 
-    return float4(float3(lambert), 1.0);
+    const float3 radiance = irradiance * ALBEDO * INV_PI * n_dot_sun_dir * lit;
+
+    return float4(radiance, 1.0f);
 }

@@ -6,6 +6,7 @@
 module;
 
 #include <cstdint>
+#include <numbers>
 #include <span>
 #include <utility>
 
@@ -73,17 +74,24 @@ public:
     ///
     /// This should only be called after waiting on the frame index's frame counter slot.
     ///
+    /// @param frame_index The current frame index.
     /// @param instances The list of instances this view should render.
     /// @param camera The camera from which to update.
     /// @param sun_pos The position of the sun in the scene inertial frame.
-    /// @param frame_index The current frame index.
     /// @return Void on success or an error code otherwise.
     auto update(
+        const uint32_t frame_index,
         const std::span<const snapshot::Instance> instances,
         const snapshot::Camera& camera,
-        const math::DVec3& sun_pos,
-        const uint32_t frame_index
+        const math::DVec3& sun_pos
     ) const -> Result<void> {
+        // Check this first to immediately catch out of bounds error before altering buffer state.
+        const auto address_result = this->instance_transforms_.get_address(frame_index);
+
+        if (!address_result.has_value()) {
+            return Err(address_result.error().with_trace("failed to update scene view"));
+        }
+
         // TODO: This will error if there are more instances than instance_transforms_ was initially sized for. This
         // will be resolved later with auto buffer resizing.
         for (uint32_t i = 0; const auto& instance : instances) {
@@ -106,18 +114,30 @@ public:
             i++;
         }
 
-        const auto address_result = this->instance_transforms_.get_address(frame_index);
+        const auto [res_width, res_height] = camera.get_resolution();
+        const auto [fov_x, fov_y] = camera.get_fov();
 
-        if (!address_result.has_value()) {
-            return Err(address_result.error().with_trace("failed to update scene view"));
-        }
+        const float pixel_width
+            = 2.0f * camera.optics_.focal_length * math::tan(fov_x / 2.0f) / static_cast<float>(res_width);
+        const float pixel_height
+            = 2.0f * camera.optics_.focal_length * math::tan(fov_y / 2.0f) / static_cast<float>(res_height);
+        const float pixel_area = pixel_width * pixel_height;
 
-        const math::Mat4 view_rotation = camera.get_view_rotation_matrix();
-        const math::Mat4 projection = camera.get_projection_matrix();
+        const float aperture_area = std::numbers::pi_v<float> * math::pow(camera.optics_.aperture_radius, 2.0f);
+        const float etendue = pixel_area * aperture_area / math::pow(camera.optics_.focal_length, 2.0f);
 
         const ViewInfo view_info = {
             .instance_transforms_address = address_result.value(),
-            .view_projection = projection * view_rotation,
+            .camera_info = {
+                .exposure_time = camera.optics_.exposure_time,
+                .transmission = camera.optics_.transmission,
+                .geometric_etendue = etendue,
+                .qe_matrix = camera.optics_.qe_matrix,
+                .correction_factor = camera.optics_.correction_factor,
+                .inv_full_well_capacity = 1.0f / static_cast<float>(camera.optics_.full_well_capacity),
+                .inv_gamma = 1.0f / camera.optics_.gamma,
+            },
+            .view_projection = camera.get_projection_matrix() * camera.get_view_rotation_matrix(),
             .sun_position = camera.get_relative_position(sun_pos),
         };
 

@@ -17,3 +17,11 @@ public struct SceneDataPushConstants {
     /// Address to the buffer containing all individual view info.
     public ViewInfo* view_info_address;
 };
+
+/// Device addresses of the buffers needed for post-processing.
+public struct PostProcessPushConstants {
+    /// Address to the buffer containing global scene data.
+    public SceneInfo* scene_info_address;
+    /// Address to the buffer containing all individual view info.
+    public ViewInfo* view_info_address;
+};
