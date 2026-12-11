@@ -35,7 +35,7 @@ export namespace cielim::math {
 
     Mat4 perspective_matrix(0.0f);
     perspective_matrix[0][0] = focal_length_x;
-    perspective_matrix[2][1] = focal_length_y;
+    perspective_matrix[2][1] = -focal_length_y; // View space up (+Z) maps to NDC up which is -Y in Vulkan.
     perspective_matrix[3][2] = effective_z_near;
     perspective_matrix[1][3] = 1.0f;
 
@@ -64,7 +64,7 @@ export namespace cielim::math {
 
     Mat4 perspective_matrix(0.0f);
     perspective_matrix[0][0] = focal_length_x;
-    perspective_matrix[2][1] = focal_length_y;
+    perspective_matrix[2][1] = -focal_length_y; // View space up (+Z) maps to NDC up which is -Y in Vulkan.
     perspective_matrix[3][2] = effective_z_near;
     perspective_matrix[1][3] = 1.0f;
 
