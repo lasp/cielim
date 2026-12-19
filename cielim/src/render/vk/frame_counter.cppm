@@ -123,7 +123,7 @@ public:
     /// Returns submit info that signals the timeline semaphore.
     ///
     /// @param stage_mask The pipeline stages at which the semaphore is signaled.
-    [[nodiscard]] auto get_signal_info(const VkPipelineStageFlagBits2 stage_mask) const -> VkSemaphoreSubmitInfo {
+    [[nodiscard]] auto get_signal_info(const VkPipelineStageFlags2 stage_mask) const -> VkSemaphoreSubmitInfo {
         return VkSemaphoreSubmitInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore = this->timeline_semaphore_.get(),

@@ -84,13 +84,13 @@ target_sources(cielim
             ${CIELIM_CPP_SOURCE}/render/vk/frame_resources.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/mesh_registry.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/pipeline.cppm
+            ${CIELIM_CPP_SOURCE}/render/vk/present_sink.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/push_constants.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/recorder.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/render_target.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/scene_tables.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/scene_view.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/shader.cppm
-            ${CIELIM_CPP_SOURCE}/render/vk/surface.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/swapchain.cppm
 )
 

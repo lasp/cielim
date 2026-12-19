@@ -91,6 +91,8 @@ auto run(const std::filesystem::path& base_path) -> int {
     constexpr uint32_t RENDER_WIDTH = 1280;
     constexpr uint32_t RENDER_HEIGHT = 720;
 
+    constexpr bool TRIPLE_BUFFER = false;
+
     auto window_result = cielim::platform::Window::create(
         "cielim", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
     );
@@ -120,16 +122,7 @@ auto run(const std::filesystem::path& base_path) -> int {
 
     auto vk_allocator = std::move(allocator_result).value();
 
-    auto surface_result = cielim::render::vk::Surface::create(vk_context, window);
-
-    if (!surface_result.has_value()) {
-        fatal_error(&window, surface_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    auto vk_surface = std::move(surface_result).value();
-
-    auto swapchain_result = cielim::render::vk::Swapchain::create(vk_context, vk_surface, window);
+    auto swapchain_result = cielim::render::vk::Swapchain::create(vk_context, window);
 
     if (!swapchain_result.has_value()) {
         fatal_error(&window, swapchain_result.error().message());
@@ -137,6 +130,15 @@ auto run(const std::filesystem::path& base_path) -> int {
     }
 
     auto vk_swapchain = std::move(swapchain_result).value();
+
+    auto present_sink_result = cielim::render::vk::PresentSink::create(vk_context, vk_swapchain, TRIPLE_BUFFER);
+
+    if (!present_sink_result.has_value()) {
+        fatal_error(&window, present_sink_result.error().message());
+        return EXIT_FAILURE;
+    }
+
+    auto present_sink = std::move(present_sink_result).value();
 
     auto render_target_result
         = cielim::render::vk::RenderTarget::create(vk_context, vk_allocator, RENDER_WIDTH, RENDER_HEIGHT);
@@ -146,9 +148,9 @@ auto run(const std::filesystem::path& base_path) -> int {
         return EXIT_FAILURE;
     }
 
-    const auto render_target = std::move(render_target_result).value();
+    auto render_target = std::move(render_target_result).value();
 
-    auto frame_resources_result = cielim::render::vk::FrameResources::create(vk_context, false);
+    auto frame_resources_result = cielim::render::vk::FrameResources::create(vk_context, TRIPLE_BUFFER);
 
     if (!frame_resources_result.has_value()) {
         fatal_error(&window, frame_resources_result.error().message());
@@ -393,7 +395,7 @@ auto run(const std::filesystem::path& base_path) -> int {
     uint64_t previous_time_ms = SDL_GetTicks();
     float delta_time = 0.0f;
 
-    bool swapchain_dirty = vk_swapchain.get_handle() == nullptr;
+    bool swapchain_dirty = vk_swapchain.is_empty();
     bool is_running = true;
 
     while (is_running) {
@@ -432,18 +434,16 @@ auto run(const std::filesystem::path& base_path) -> int {
 
         // Check if the swapchain needs to be recreated.
         if (swapchain_dirty && !window_minimized) {
-            if (const auto result = vk_swapchain.recreate(vk_context, vk_surface, window); result.has_value()) {
+            if (const auto result = vk_swapchain.recreate(vk_context, window); result.has_value()) {
                 swapchain_dirty = false;
-            }
-            // Null extent is recoverable (by skipping render), so only crash if a different error was received.
-            else if (result.error().errc != cielim::error::VkSwapchainError::NullExtent) {
+            } else {
                 fatal_error(&window, result.error().message());
                 return EXIT_FAILURE;
             }
         }
 
         // Skip rendering if the swapchain can't currently be rendered to.
-        if (window_minimized || vk_swapchain.get_handle() == nullptr) {
+        if (window_minimized || vk_swapchain.is_empty()) {
             constexpr uint32_t STALL_DELAY = 8;
             SDL_Delay(STALL_DELAY); // Wait a bit to reduce CPU usage when not rendering.
             continue;
@@ -496,9 +496,9 @@ auto run(const std::filesystem::path& base_path) -> int {
 
         camera.set_orientation(camera_yaw, camera_pitch, 0.0f);
 
-        // Render the scene view.
+        // Update the scene view.
 
-        // The image in the frame buffer to render to; [0,1] for double-buffering, [0,1,2] for triple-buffering.
+        // The slot in the frame-in-flight buffer to render to; 0-1 for double-buffering, 0-2 for triple-buffering.
         const uint32_t frame_index = vk_frame_counter.get_current_index(frames_in_flight);
 
         // Wait until the frame that last used this slot has finished on the GPU (no-op for the first frames).
@@ -547,6 +547,54 @@ auto run(const std::filesystem::path& base_path) -> int {
             return EXIT_FAILURE;
         }
 
+        // Render the frame.
+
+        // Skip rendering if the sink isn't available.
+        if (!present_sink.is_available()) {
+            continue;
+        }
+
+        const auto acquire_result = present_sink.acquire_image(frame_index);
+
+        if (!acquire_result.has_value()) {
+            fatal_error(&window, acquire_result.error().message());
+            return EXIT_FAILURE;
+        }
+
+        if (acquire_result.value() == cielim::render::vk::PresentStatus::SwapchainOutOfDate) {
+            swapchain_dirty = true;
+            continue; // Skip rendering if the swapchain is out of date.
+        }
+        if (acquire_result.value() == cielim::render::vk::PresentStatus::SwapchainSubOptimal) {
+            swapchain_dirty = true;
+        }
+
+        // Get GPU command resources for the frame in the frame buffer we're rendering to.
+
+        const auto command_pool_result = vk_frame_resources.get_command_pool(frame_index);
+
+        if (!command_pool_result.has_value()) {
+            fatal_error(&window, command_pool_result.error().message());
+            return EXIT_FAILURE;
+        }
+
+        VkCommandPool command_pool = command_pool_result.value();
+
+        const auto command_buffer_result = vk_frame_resources.get_command_buffer(frame_index);
+
+        if (!command_buffer_result.has_value()) {
+            fatal_error(&window, command_buffer_result.error().message());
+            return EXIT_FAILURE;
+        }
+
+        VkCommandBuffer command_buffer = command_buffer_result.value();
+
+        if (const auto result = cielim::render::vk::Recorder::begin_commands(vk_context, command_pool, command_buffer);
+            !result.has_value()) {
+            fatal_error(&window, result.error().message());
+            return EXIT_FAILURE;
+        }
+
         const auto view_info_address_result = view.get_view_info_address(frame_index);
 
         if (!view_info_address_result.has_value()) {
@@ -565,12 +613,8 @@ auto run(const std::filesystem::path& base_path) -> int {
             .view_info_address = view_info_address_result.value(),
         };
 
-        auto draw_result = cielim::render::vk::Recorder::draw_frame(
-            vk_context,
-            vk_swapchain,
-            vk_frame_resources,
-            vk_frame_counter,
-            frame_index,
+        cielim::render::vk::Recorder::record_view(
+            command_buffer,
             render_target,
             render_pipelines,
             scene_data_push_constants,
@@ -579,14 +623,29 @@ auto run(const std::filesystem::path& base_path) -> int {
             instances
         );
 
-        if (!draw_result.has_value()) {
-            fatal_error(&window, draw_result.error().message());
+        if (const auto result
+            = cielim::render::vk::Recorder::record_present(command_buffer, render_target, present_sink);
+            !result.has_value()) {
+            fatal_error(&window, result.error().message());
             return EXIT_FAILURE;
         }
 
-        const auto draw_status = std::move(draw_result).value();
+        if (const auto result = cielim::render::vk::Recorder::submit_commands(
+                vk_context, frame_index, present_sink, command_buffer, vk_frame_counter
+            );
+            !result.has_value()) {
+            fatal_error(&window, result.error().message());
+            return EXIT_FAILURE;
+        }
 
-        if (draw_status != cielim::render::vk::RenderStatus::Success) {
+        const auto present_result = present_sink.present_to_swapchain(vk_context);
+
+        if (!present_result.has_value()) {
+            fatal_error(&window, present_result.error().message());
+            return EXIT_FAILURE;
+        }
+
+        if (present_result.value() != cielim::render::vk::PresentStatus::Success) {
             swapchain_dirty = true;
         }
     }

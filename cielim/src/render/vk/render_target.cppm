@@ -96,23 +96,23 @@ public:
         return this->extent_;
     }
 
-    /// Returns a constant reference to the depth buffer.
-    [[nodiscard]] auto get_depth_ref() const -> const gpu::vk::Image& {
+    /// Returns a reference to the depth buffer.
+    [[nodiscard]] auto get_depth_ref() -> gpu::vk::Image& {
         return this->depth_buffer_.value();
     }
 
-    /// Returns a constant reference to the first radiance image.
-    [[nodiscard]] auto get_radiance1_ref() const -> const gpu::vk::Image& {
+    /// Returns a reference to the first radiance image.
+    [[nodiscard]] auto get_radiance1_ref() -> gpu::vk::Image& {
         return this->radiance_1_.value();
     }
 
-    /// Returns a constant reference to the second radiance image.
-    [[nodiscard]] auto get_radiance2_ref() const -> const gpu::vk::Image& {
+    /// Returns a reference to the second radiance image.
+    [[nodiscard]] auto get_radiance2_ref() -> gpu::vk::Image& {
         return this->radiance_2_.value();
     }
 
-    /// Returns a constant reference to the output image.
-    [[nodiscard]] auto get_output_ref() const -> const gpu::vk::Image& {
+    /// Returns a reference to the output image.
+    [[nodiscard]] auto get_output_ref() -> gpu::vk::Image& {
         return this->output_.value();
     }
 

@@ -39,12 +39,6 @@ public:
                 vkDestroyCommandPool(this->vk_device_handle_, pool, nullptr);
             }
         }
-
-        for (const auto& semaphore : this->image_acquire_semaphores_) {
-            if (semaphore != nullptr) {
-                vkDestroySemaphore(this->vk_device_handle_, semaphore, nullptr);
-            }
-        }
     }
 
     /// Creates various frame resources for rendering.
@@ -113,27 +107,6 @@ public:
             }
         }
 
-        // Create image acquire semaphores.
-
-        constexpr VkSemaphoreCreateInfo BINARY_SEMAPHORE_INFO = {
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-        };
-
-        frame_resources.image_acquire_semaphores_.resize(frame_resources.frames_in_flight_);
-
-        for (auto& semaphore : frame_resources.image_acquire_semaphores_) {
-            if (const auto result
-                = vkCreateSemaphore(frame_resources.vk_device_handle_, &BINARY_SEMAPHORE_INFO, nullptr, &semaphore);
-                result != VK_SUCCESS) {
-                return Err(
-                    error::DetailedError{
-                        .errc = make_error_code(error::VkResourcesError::SemaphoreCreateError),
-                        .detail = std::string("image acquire semaphore: ") + string_VkResult(result),
-                    }
-                );
-            }
-        }
-
         return frame_resources;
     }
 
@@ -156,29 +129,18 @@ public:
         return try_at(this->command_buffers_, index);
     }
 
-    /// Returns the image acquire semaphore for a frame.
-    ///
-    /// @param index The frame index.
-    auto get_semaphore(const uint32_t index) const -> Result<VkSemaphore> {
-        return try_at(this->image_acquire_semaphores_, index);
-    }
-
 private:
     FrameResources() = default;
 
     /// Non-owning handle for the Vulkan logical device.
     VkDevice vk_device_handle_ = nullptr;
 
-    /// The number of frames to render and present at one time where 2 is double-buffering and 3 is triple-buffering.
+    /// The number of frames to render and present at one time; 2 is double-buffering and 3 is triple-buffering.
     uint32_t frames_in_flight_ = 0;
-
     /// List of GPU command pools to allocate whose count should equal (frames in flight x recording threads).
     std::vector<VkCommandPool> command_pools_;
     /// List of GPU command buffers, one-to-one with command pools for now.
     std::vector<VkCommandBuffer> command_buffers_;
-    /// List of semaphores used to signal when a swapchain image can be acquired whose count should equal frames in
-    /// flight.
-    std::vector<VkSemaphore> image_acquire_semaphores_;
 };
 
 } // namespace cielim::render::vk

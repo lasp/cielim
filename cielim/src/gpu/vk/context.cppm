@@ -140,6 +140,11 @@ public:
         return this->device_.get();
     }
 
+    /// Returns the queue in the queue family used for rendering.
+    [[nodiscard]] auto get_queue() const -> VkQueue {
+        return this->queue_;
+    }
+
 private:
     Context() = default;
 
@@ -578,6 +583,9 @@ private:
 
         volkLoadDevice(this->device_.get());
 
+        // Get the first queue in the queue family which will be used for rendering.
+        vkGetDeviceQueue(this->device_.get(), this->get_queue_family(), 0, &this->queue_);
+
         return {};
     }
 
@@ -666,6 +674,8 @@ private:
     uint32_t queue_family_index_ = 0;
     /// Vulkan logical device, corresponds to device driver instance.
     UniqueHandle<VkDevice> device_;
+    /// The queue in the queue family used for rendering; this is a non-owning handle.
+    VkQueue queue_ = nullptr;
 };
 
 } // namespace cielim::gpu::vk
