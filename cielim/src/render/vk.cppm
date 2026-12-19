@@ -16,5 +16,4 @@ export import :render_target;
 export import :scene_tables;
 export import :scene_view;
 export import :shader;
-export import :surface;
 export import :swapchain;

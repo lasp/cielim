@@ -90,7 +90,6 @@ target_sources(cielim
             ${CIELIM_CPP_SOURCE}/render/vk/scene_tables.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/scene_view.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/shader.cppm
-            ${CIELIM_CPP_SOURCE}/render/vk/surface.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/swapchain.cppm
 )
 

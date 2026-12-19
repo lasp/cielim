@@ -120,16 +120,7 @@ auto run(const std::filesystem::path& base_path) -> int {
 
     auto vk_allocator = std::move(allocator_result).value();
 
-    auto surface_result = cielim::render::vk::Surface::create(vk_context, window);
-
-    if (!surface_result.has_value()) {
-        fatal_error(&window, surface_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    auto vk_surface = std::move(surface_result).value();
-
-    auto swapchain_result = cielim::render::vk::Swapchain::create(vk_context, vk_surface, window);
+    auto swapchain_result = cielim::render::vk::Swapchain::create(vk_context, window);
 
     if (!swapchain_result.has_value()) {
         fatal_error(&window, swapchain_result.error().message());
@@ -432,7 +423,7 @@ auto run(const std::filesystem::path& base_path) -> int {
 
         // Check if the swapchain needs to be recreated.
         if (swapchain_dirty && !window_minimized) {
-            if (const auto result = vk_swapchain.recreate(vk_context, vk_surface, window); result.has_value()) {
+            if (const auto result = vk_swapchain.recreate(vk_context, window); result.has_value()) {
                 swapchain_dirty = false;
             }
             // Null extent is recoverable (by skipping render), so only crash if a different error was received.
@@ -498,7 +489,7 @@ auto run(const std::filesystem::path& base_path) -> int {
 
         // Render the scene view.
 
-        // The image in the frame buffer to render to; [0,1] for double-buffering, [0,1,2] for triple-buffering.
+        // The slot in the frame-in-flight buffer to render to; 0-1 for double-buffering, 0-2 for triple-buffering.
         const uint32_t frame_index = vk_frame_counter.get_current_index(frames_in_flight);
 
         // Wait until the frame that last used this slot has finished on the GPU (no-op for the first frames).
