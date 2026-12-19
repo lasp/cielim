@@ -11,4 +11,5 @@ export import :buffer_ring;
 export import :context;
 export import :device_buffer;
 export import :image;
+export import :synced_buffer;
 export import :synced_ring;

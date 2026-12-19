@@ -77,20 +77,22 @@ target_sources(cielim
             ${CIELIM_CPP_SOURCE}/gpu/vk/context.cppm
             ${CIELIM_CPP_SOURCE}/gpu/vk/device_buffer.cppm
             ${CIELIM_CPP_SOURCE}/gpu/vk/image.cppm
+            ${CIELIM_CPP_SOURCE}/gpu/vk/synced_buffer.cppm
             ${CIELIM_CPP_SOURCE}/gpu/vk/synced_ring.cppm
             ${CIELIM_CPP_SOURCE}/render/vk.cppm
+            ${CIELIM_CPP_SOURCE}/render/vk/command_resources.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/elements.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/frame_counter.cppm
-            ${CIELIM_CPP_SOURCE}/render/vk/frame_resources.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/mesh_registry.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/pipeline.cppm
+            ${CIELIM_CPP_SOURCE}/render/vk/present_sink.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/push_constants.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/recorder.cppm
+            ${CIELIM_CPP_SOURCE}/render/vk/render_stream.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/render_target.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/scene_tables.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/scene_view.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/shader.cppm
-            ${CIELIM_CPP_SOURCE}/render/vk/surface.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/swapchain.cppm
 )
 

@@ -5,16 +5,17 @@
 
 export module cielim.render.vk;
 
+export import :command_resources;
 export import :elements;
 export import :frame_counter;
-export import :frame_resources;
 export import :mesh_registry;
 export import :pipeline;
+export import :present_sink;
 export import :push_constants;
 export import :recorder;
+export import :render_stream;
 export import :render_target;
 export import :scene_tables;
 export import :scene_view;
 export import :shader;
-export import :surface;
 export import :swapchain;

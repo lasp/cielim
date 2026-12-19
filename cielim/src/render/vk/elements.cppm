@@ -18,7 +18,7 @@ export namespace cielim::render::vk {
 
 /// Mesh data locations on the GPU.
 struct GeometryInfo {
-    /// Address of the frame-in-flight's copy of the registry's mesh info table.
+    /// Address of the registry's mesh info table.
     VkDeviceAddress mesh_info_address{};
     /// Address of the mesh registry's vertex buffer.
     VkDeviceAddress vertex_address{};

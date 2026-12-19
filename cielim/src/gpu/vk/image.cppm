@@ -20,6 +20,16 @@ import :context;
 
 export namespace cielim::gpu::vk {
 
+/// The GPU usage state of an image.
+struct ImageState {
+    /// The layout of the image.
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    /// The pipeline stages using the image.
+    VkPipelineStageFlags2 stages = VK_PIPELINE_STAGE_2_NONE;
+    /// How the pipeline stages are accessing the image.
+    VkAccessFlags2 access = VK_ACCESS_2_NONE;
+};
+
 /// An image allocated through VMA.
 class Image {
 public:
@@ -155,6 +165,14 @@ public:
     [[nodiscard]] auto get_view() const -> VkImageView {
         return this->image_view_.get();
     }
+
+    /// Returns the aspect flags of the image.
+    [[nodiscard]] auto get_aspect() const -> VkImageAspectFlags {
+        return this->aspect_flags_;
+    }
+
+    /// The usage state of the image.
+    ImageState state_;
 
 private:
     Image() = default;

@@ -13,7 +13,6 @@
 #include <vector>
 
 #include <volk/volk.h>
-#include <vulkan/vk_enum_string_helper.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -91,6 +90,8 @@ auto run(const std::filesystem::path& base_path) -> int {
     constexpr uint32_t RENDER_WIDTH = 1280;
     constexpr uint32_t RENDER_HEIGHT = 720;
 
+    constexpr bool TRIPLE_BUFFER = false;
+
     auto window_result = cielim::platform::Window::create(
         "cielim", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
     );
@@ -120,16 +121,7 @@ auto run(const std::filesystem::path& base_path) -> int {
 
     auto vk_allocator = std::move(allocator_result).value();
 
-    auto surface_result = cielim::render::vk::Surface::create(vk_context, window);
-
-    if (!surface_result.has_value()) {
-        fatal_error(&window, surface_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    auto vk_surface = std::move(surface_result).value();
-
-    auto swapchain_result = cielim::render::vk::Swapchain::create(vk_context, vk_surface, window);
+    auto swapchain_result = cielim::render::vk::Swapchain::create(vk_context, window);
 
     if (!swapchain_result.has_value()) {
         fatal_error(&window, swapchain_result.error().message());
@@ -138,175 +130,7 @@ auto run(const std::filesystem::path& base_path) -> int {
 
     auto vk_swapchain = std::move(swapchain_result).value();
 
-    auto render_target_result
-        = cielim::render::vk::RenderTarget::create(vk_context, vk_allocator, RENDER_WIDTH, RENDER_HEIGHT);
-
-    if (!render_target_result.has_value()) {
-        fatal_error(&window, render_target_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    const auto render_target = std::move(render_target_result).value();
-
-    auto frame_resources_result = cielim::render::vk::FrameResources::create(vk_context, false);
-
-    if (!frame_resources_result.has_value()) {
-        fatal_error(&window, frame_resources_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    auto vk_frame_resources = std::move(frame_resources_result).value();
-
-    const uint32_t frames_in_flight = vk_frame_resources.get_frames_in_flight();
-
-    const std::filesystem::path shader_dir = base_path / "content" / "shaders";
-
-    auto scene_shader_result = cielim::render::vk::Shader::create(vk_context, shader_dir / "lighting.spv");
-
-    if (!scene_shader_result.has_value()) {
-        fatal_error(&window, scene_shader_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    const auto scene_shader = std::move(scene_shader_result).value();
-
-    const std::array scene_shader_stages = {
-        cielim::render::vk::ShaderStage{
-            .stage_flag = VK_SHADER_STAGE_VERTEX_BIT,
-            .shader_module = scene_shader,
-            .entry_point = "VertMain",
-        },
-        cielim::render::vk::ShaderStage{
-            .stage_flag = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .shader_module = scene_shader,
-            .entry_point = "FragMain",
-        },
-    };
-
-    const cielim::render::vk::PipelineConfig scene_pipeline_config = {
-        .color_format = cielim::render::vk::RenderTarget::RADIANCE_FORMAT,
-        .depth_format = cielim::render::vk::RenderTarget::DEPTH_FORMAT,
-        .push_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-        .push_size = sizeof(cielim::render::vk::SceneDataPushConstants),
-    };
-
-    auto scene_pipeline_result
-        = cielim::render::vk::Pipeline::create(vk_context, scene_pipeline_config, scene_shader_stages);
-
-    if (!scene_pipeline_result.has_value()) {
-        fatal_error(&window, scene_pipeline_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    const auto scene_pipeline = std::move(scene_pipeline_result).value();
-
-    // Each post pass reads its input image through a push descriptor.
-    constexpr std::array INPUT_IMAGE_BINDING = {
-        VkDescriptorSetLayoutBinding{
-            .binding = 0,
-            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-            .descriptorCount = 1,
-            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-        },
-    };
-
-    auto sensor_shader_result = cielim::render::vk::Shader::create(vk_context, shader_dir / "sensor.spv");
-
-    if (!sensor_shader_result.has_value()) {
-        fatal_error(&window, sensor_shader_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    const auto sensor_shader = std::move(sensor_shader_result).value();
-
-    const std::array sensor_shader_stages = {
-        cielim::render::vk::ShaderStage{
-            .stage_flag = VK_SHADER_STAGE_VERTEX_BIT,
-            .shader_module = sensor_shader,
-            .entry_point = "VertMain",
-        },
-        cielim::render::vk::ShaderStage{
-            .stage_flag = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .shader_module = sensor_shader,
-            .entry_point = "FragMain",
-        },
-    };
-
-    const cielim::render::vk::PipelineConfig sensor_pipeline_config = {
-        .color_format = cielim::render::vk::RenderTarget::RADIANCE_FORMAT,
-        .depth_format = VK_FORMAT_UNDEFINED,
-        .push_stages = VK_SHADER_STAGE_FRAGMENT_BIT,
-        .push_size = sizeof(cielim::render::vk::PostProcessPushConstants),
-        .push_descriptor_bindings = INPUT_IMAGE_BINDING,
-    };
-
-    auto sensor_pipeline_result
-        = cielim::render::vk::Pipeline::create(vk_context, sensor_pipeline_config, sensor_shader_stages);
-
-    if (!sensor_pipeline_result.has_value()) {
-        fatal_error(&window, sensor_pipeline_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    const auto sensor_pipeline = std::move(sensor_pipeline_result).value();
-
-    auto gamma_shader_result = cielim::render::vk::Shader::create(vk_context, shader_dir / "gamma.spv");
-
-    if (!gamma_shader_result.has_value()) {
-        fatal_error(&window, gamma_shader_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    const auto gamma_shader = std::move(gamma_shader_result).value();
-
-    const std::array gamma_shader_stages = {
-        cielim::render::vk::ShaderStage{
-            .stage_flag = VK_SHADER_STAGE_VERTEX_BIT,
-            .shader_module = gamma_shader,
-            .entry_point = "VertMain",
-        },
-        cielim::render::vk::ShaderStage{
-            .stage_flag = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .shader_module = gamma_shader,
-            .entry_point = "FragMain",
-        },
-    };
-
-    const cielim::render::vk::PipelineConfig gamma_pipeline_config = {
-        .color_format = cielim::render::vk::RenderTarget::OUTPUT_FORMAT,
-        .depth_format = VK_FORMAT_UNDEFINED,
-        .push_stages = VK_SHADER_STAGE_FRAGMENT_BIT,
-        .push_size = sizeof(cielim::render::vk::PostProcessPushConstants),
-        .push_descriptor_bindings = INPUT_IMAGE_BINDING,
-    };
-
-    auto gamma_pipeline_result
-        = cielim::render::vk::Pipeline::create(vk_context, gamma_pipeline_config, gamma_shader_stages);
-
-    if (!gamma_pipeline_result.has_value()) {
-        fatal_error(&window, gamma_pipeline_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    const auto gamma_pipeline = std::move(gamma_pipeline_result).value();
-
-    const cielim::render::vk::RenderPipelines render_pipelines = {
-        .scene_pipeline = scene_pipeline,
-        .sensor_pipeline = sensor_pipeline,
-        .gamma_pipeline = gamma_pipeline,
-    };
-
-    auto frame_counter_result = cielim::render::vk::FrameCounter::create(vk_context);
-
-    if (!frame_counter_result.has_value()) {
-        fatal_error(&window, frame_counter_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    auto vk_frame_counter = std::move(frame_counter_result).value();
-
-    auto mesh_registry_result
-        = cielim::render::vk::MeshRegistry::create(vk_context, vk_allocator, frames_in_flight, {});
+    auto mesh_registry_result = cielim::render::vk::MeshRegistry::create(vk_context, vk_allocator, {});
 
     if (!mesh_registry_result.has_value()) {
         fatal_error(&window, mesh_registry_result.error().message());
@@ -346,16 +170,25 @@ auto run(const std::filesystem::path& base_path) -> int {
         }
     );
 
-    auto tables_result = cielim::render::vk::SceneTables::create(
-        vk_context, vk_allocator, frames_in_flight, static_cast<uint32_t>(instances.size())
+    const std::filesystem::path shader_dir = base_path / "content" / "shaders";
+
+    auto render_stream_result = cielim::render::vk::RenderStream::create(
+        vk_context,
+        vk_allocator,
+        TRIPLE_BUFFER,
+        shader_dir,
+        RENDER_WIDTH,
+        RENDER_HEIGHT,
+        static_cast<uint32_t>(instances.size()),
+        vk_swapchain
     );
 
-    if (!tables_result.has_value()) {
-        fatal_error(&window, tables_result.error().message());
+    if (!render_stream_result.has_value()) {
+        fatal_error(&window, render_stream_result.error().message());
         return EXIT_FAILURE;
     }
 
-    const auto tables = std::move(tables_result).value();
+    auto render_stream = std::move(render_stream_result).value();
 
     cielim::snapshot::Camera camera;
 
@@ -374,17 +207,6 @@ auto run(const std::filesystem::path& base_path) -> int {
     constexpr float EXPOSURE = 1e-6;
     camera.optics_.exposure_time = EXPOSURE;
 
-    auto view_result = cielim::render::vk::SceneView::create(
-        vk_context, vk_allocator, frames_in_flight, static_cast<uint32_t>(instances.size())
-    );
-
-    if (!view_result.has_value()) {
-        fatal_error(&window, view_result.error().message());
-        return EXIT_FAILURE;
-    }
-
-    auto view = std::move(view_result).value();
-
     bool mouse_capture = true;
 
     // Capture the mouse in the window.
@@ -393,7 +215,7 @@ auto run(const std::filesystem::path& base_path) -> int {
     uint64_t previous_time_ms = SDL_GetTicks();
     float delta_time = 0.0f;
 
-    bool swapchain_dirty = vk_swapchain.get_handle() == nullptr;
+    bool swapchain_dirty = vk_swapchain.is_empty();
     bool is_running = true;
 
     while (is_running) {
@@ -432,18 +254,16 @@ auto run(const std::filesystem::path& base_path) -> int {
 
         // Check if the swapchain needs to be recreated.
         if (swapchain_dirty && !window_minimized) {
-            if (const auto result = vk_swapchain.recreate(vk_context, vk_surface, window); result.has_value()) {
+            if (const auto result = vk_swapchain.recreate(vk_context, window); result.has_value()) {
                 swapchain_dirty = false;
-            }
-            // Null extent is recoverable (by skipping render), so only crash if a different error was received.
-            else if (result.error().errc != cielim::error::VkSwapchainError::NullExtent) {
+            } else {
                 fatal_error(&window, result.error().message());
                 return EXIT_FAILURE;
             }
         }
 
         // Skip rendering if the swapchain can't currently be rendered to.
-        if (window_minimized || vk_swapchain.get_handle() == nullptr) {
+        if (window_minimized || vk_swapchain.is_empty()) {
             constexpr uint32_t STALL_DELAY = 8;
             SDL_Delay(STALL_DELAY); // Wait a bit to reduce CPU usage when not rendering.
             continue;
@@ -496,29 +316,6 @@ auto run(const std::filesystem::path& base_path) -> int {
 
         camera.set_orientation(camera_yaw, camera_pitch, 0.0f);
 
-        // Render the scene view.
-
-        // The image in the frame buffer to render to; [0,1] for double-buffering, [0,1,2] for triple-buffering.
-        const uint32_t frame_index = vk_frame_counter.get_current_index(frames_in_flight);
-
-        // Wait until the frame that last used this slot has finished on the GPU (no-op for the first frames).
-        if (const auto result = vk_frame_counter.wait_for_slot(frames_in_flight); !result.has_value()) {
-            fatal_error(&window, result.error().message());
-            return EXIT_FAILURE;
-        }
-
-        if (const auto result = mesh_registry.update(frame_index); !result.has_value()) {
-            fatal_error(&window, result.error().message());
-            return EXIT_FAILURE;
-        }
-
-        const auto geometry_info_address_result = mesh_registry.get_geometry_info_address(frame_index);
-
-        if (!geometry_info_address_result.has_value()) {
-            fatal_error(&window, geometry_info_address_result.error().message());
-            return EXIT_FAILURE;
-        }
-
         constexpr std::array WAVELENGTHS = {450.0f, 550.0f, 650.0f};
 
         static_assert(
@@ -526,67 +323,27 @@ auto run(const std::filesystem::path& base_path) -> int {
             "the middle wavelength must be the arithmetic mean of the other two"
         );
 
-        if (const auto result = tables.update(frame_index, instances, WAVELENGTHS); !result.has_value()) {
-            fatal_error(&window, result.error().message());
-            return EXIT_FAILURE;
-        }
-
-        const auto scene_info_address_result = tables.get_scene_info_address(frame_index);
-
-        if (!scene_info_address_result.has_value()) {
-            fatal_error(&window, scene_info_address_result.error().message());
-            return EXIT_FAILURE;
-        }
-
         constexpr double AU = 1.496e11;
 
         cielim::math::DVec3 sun_position(AU, 0.0f, 0.0f);
 
-        if (const auto result = view.update(frame_index, instances, camera, sun_position); !result.has_value()) {
+        // Update the scene view in the render stream.
+        if (const auto result
+            = render_stream.update(vk_context, vk_allocator, instances, camera, sun_position, WAVELENGTHS);
+            !result.has_value()) {
             fatal_error(&window, result.error().message());
             return EXIT_FAILURE;
         }
 
-        const auto view_info_address_result = view.get_view_info_address(frame_index);
+        // Render the frame in the render stream.
+        const auto render_result = render_stream.draw_frame(vk_context, mesh_registry, instances);
 
-        if (!view_info_address_result.has_value()) {
-            fatal_error(&window, view_info_address_result.error().message());
+        if (!render_result.has_value()) {
+            fatal_error(&window, render_result.error().message());
             return EXIT_FAILURE;
         }
 
-        const cielim::render::vk::SceneDataPushConstants scene_data_push_constants = {
-            .geometry_info_address = geometry_info_address_result.value(),
-            .scene_info_address = scene_info_address_result.value(),
-            .view_info_address = view_info_address_result.value(),
-        };
-
-        const cielim::render::vk::PostProcessPushConstants post_process_push_constants = {
-            .scene_info_address = scene_info_address_result.value(),
-            .view_info_address = view_info_address_result.value(),
-        };
-
-        auto draw_result = cielim::render::vk::Recorder::draw_frame(
-            vk_context,
-            vk_swapchain,
-            vk_frame_resources,
-            vk_frame_counter,
-            frame_index,
-            render_target,
-            render_pipelines,
-            scene_data_push_constants,
-            post_process_push_constants,
-            mesh_registry,
-            instances
-        );
-
-        if (!draw_result.has_value()) {
-            fatal_error(&window, draw_result.error().message());
-            return EXIT_FAILURE;
-        }
-
-        const auto draw_status = std::move(draw_result).value();
-
-        if (draw_status != cielim::render::vk::RenderStatus::Success) {
+        if (render_result.value() == cielim::render::vk::FrameStatus::SwapchainDirty) {
             swapchain_dirty = true;
         }
     }

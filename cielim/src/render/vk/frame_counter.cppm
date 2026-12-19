@@ -84,6 +84,9 @@ public:
     /// @param pool_size The number of slots in the resource pool asking to reuse a slot.
     /// @return Void on success or an error code otherwise.
     auto wait_for_slot(const uint32_t pool_size) const -> Result<void> {
+        if (!this->timeline_semaphore_) {
+            return {}; // The timeline semaphore is null and can't be waited on.
+        }
         if (this->frame_counter_ < pool_size) {
             return {}; // Nothing has used this slot yet.
         }
@@ -111,6 +114,14 @@ public:
         return {};
     }
 
+    /// Waits for every submitted frame to finish on the GPU.
+    ///
+    /// @return Void on success or an error code otherwise.
+    auto wait_for_all() const -> Result<void> {
+        // The current frame counter is the most recent submitted value, so we just need to wait on that.
+        return this->wait_for_slot(1);
+    }
+
     /// Returns the slot index into a resource pool with `pool_size` slots for the current frame.
     ///
     /// Calculated as `counter % pool_size`.
@@ -122,8 +133,10 @@ public:
 
     /// Returns submit info that signals the timeline semaphore.
     ///
+    /// The nth frame will signal the nth + 1 value of the timeline semaphore.
+    ///
     /// @param stage_mask The pipeline stages at which the semaphore is signaled.
-    [[nodiscard]] auto get_signal_info(const VkPipelineStageFlagBits2 stage_mask) const -> VkSemaphoreSubmitInfo {
+    [[nodiscard]] auto get_signal_info(const VkPipelineStageFlags2 stage_mask) const -> VkSemaphoreSubmitInfo {
         return VkSemaphoreSubmitInfo{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore = this->timeline_semaphore_.get(),

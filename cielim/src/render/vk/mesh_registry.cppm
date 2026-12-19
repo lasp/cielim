@@ -67,15 +67,11 @@ public:
     ///
     /// @param context The Vulkan context.
     /// @param allocator The VMA allocator.
-    /// @param frames_in_flight The number of frames in flight.
     /// @param init_struct Struct with init params.
     /// @return A `MeshRegistry` object on success or an error on failure.
-    static auto create(
-        const gpu::vk::Context& context,
-        const gpu::vk::Allocator& allocator,
-        const uint32_t frames_in_flight,
-        const MeshRegistryInit& init_struct
-    ) -> Result<MeshRegistry> {
+    static auto
+    create(const gpu::vk::Context& context, const gpu::vk::Allocator& allocator, const MeshRegistryInit& init_struct)
+        -> Result<MeshRegistry> {
         // These flags are needed so that we can fetch buffer contents from shaders with device addresses.
         constexpr VkBufferUsageFlags FLAGS
             = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -83,16 +79,14 @@ public:
         // These flags are specifically for the index buffer because it is used by fixed function hardware.
         constexpr VkBufferUsageFlags INDEX_FLAGS = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
 
-        auto mesh_list_result = gpu::vk::SyncedRing<MeshInfo>::create(
-            context, allocator, frames_in_flight, init_struct.init_mesh_list_size, FLAGS
-        );
+        auto mesh_list_result
+            = gpu::vk::SyncedBuffer<MeshInfo>::create(context, allocator, init_struct.init_mesh_list_size, FLAGS);
 
         if (!mesh_list_result.has_value()) {
             return Err(mesh_list_result.error().with_trace("failed to create mesh registry info list"));
         }
 
-        auto geometry_info_result
-            = gpu::vk::BufferRing<GeometryInfo>::create(context, allocator, frames_in_flight, 1, FLAGS);
+        auto geometry_info_result = gpu::vk::DeviceBuffer<GeometryInfo>::create(context, allocator, 1, FLAGS);
 
         if (!geometry_info_result.has_value()) {
             return Err(geometry_info_result.error().with_trace("failed to create geometry info buffers"));
@@ -134,6 +128,22 @@ public:
         const float node_size = static_cast<float>(init_struct.init_node_size) * sizeof(mesh::BvhGpuNode);
         const float tri_size = static_cast<float>(init_struct.init_tri_size) * sizeof(mesh::BvhGpuTriangle);
 
+        const GeometryInfo new_geometry_info = {
+            .mesh_info_address = mesh_list_result.value().get_address(),
+            .vertex_address = vertex_buffer_result.value().get_address(),
+            // This is zero rn because the index buffer is created without a device address because no shader currently
+            // reads it since indices are bound with `vkCmdBindIndexBuffer`.
+            .index_address = index_buffer_result.value().get_address(),
+            .bvh_node_address = node_buffer_result.value().get_address(),
+            .bvh_triangle_address = tri_buffer_result.value().get_address(),
+        };
+
+        if (const auto result = geometry_info_result.value().write(0, new_geometry_info); !result.has_value()) {
+            return Err(
+                result.error().with_trace("failed to write geometry info addresses during mesh registry creation")
+            );
+        }
+
         utils::log::info(
             "Created mesh registry (Info List: {:.2f} MiB, Vertex: {:.2f} MiB, Index: {:.2f} MiB, BLAS Nodes: {:.2f} "
             "MiB, BLAS Triangles: {:.2f} MiB)",
@@ -161,8 +171,8 @@ public:
     /// @param mesh_data The mesh to upload.
     /// @return A `MeshHandle` to the mesh on success or an error on failure.
     auto upload(const mesh::MeshData& mesh_data) -> Result<mesh::MeshHandle> {
-        // Make sure mesh list isn't full (this can be removed once SyncedRing has buffer resize).
-        if (this->mesh_list_.get_mirror_size() >= this->mesh_list_.get_capacity()) {
+        // Make sure mesh list isn't full. TODO: This can be removed once buffer resize is implemented.
+        if (this->mesh_list_.get_num_elements() >= this->mesh_list_.get_capacity()) {
             return Err(
                 error::DetailedError{
                     .errc = make_error_code(error::VkBufferError::BufferOverflow),
@@ -239,38 +249,6 @@ public:
         return mesh::MeshHandle{.index = mesh_index_result.value()};
     }
 
-    /// Updates the mesh registry's geometry info buffers.
-    ///
-    /// This should only be called after waiting on the frame index's frame counter slot.
-    ///
-    /// @param frame_index The current frame index.
-    /// @return Void on success or an error code otherwise.
-    auto update(const uint32_t frame_index) -> Result<void> {
-        if (const auto result = this->mesh_list_.flush(frame_index); !result.has_value()) {
-            return Err(result.error().with_trace("failed to flush mesh list"));
-        }
-
-        const auto mesh_address_result = this->mesh_list_.get_address(frame_index);
-
-        if (!mesh_address_result.has_value()) {
-            return Err(mesh_address_result.error().with_trace("failed to get mesh list address"));
-        }
-
-        const GeometryInfo new_geometry_info = {
-            .mesh_info_address = mesh_address_result.value(),
-            .vertex_address = this->vertex_buffer_.get_address(),
-            .index_address = this->index_buffer_.get_address(), // This is zero because indices are not accessed rn.
-            .bvh_node_address = this->node_buffer_.get_address(),
-            .bvh_triangle_address = this->tri_buffer_.get_address(),
-        };
-
-        if (const auto result = this->geometry_info_.write(frame_index, 0, new_geometry_info); !result.has_value()) {
-            return Err(result.error().with_trace("failed to update geometry info"));
-        }
-
-        return {};
-    }
-
     /// Returns the mesh info for a mesh handle.
     ///
     /// @param mesh_handle The handle to the mesh.
@@ -286,11 +264,9 @@ public:
         return result.value();
     }
 
-    /// Returns the address of the geometry info buffer for a frame.
-    ///
-    /// @param frame_index The current frame index.
-    auto get_geometry_info_address(const uint32_t frame_index) const -> Result<VkDeviceAddress> {
-        return this->geometry_info_.get_address(frame_index);
+    /// Returns the address of the geometry info buffer.
+    [[nodiscard]] auto get_geometry_info_address() const -> VkDeviceAddress {
+        return this->geometry_info_.get_address();
     }
 
     /// Returns the index buffer handle.
@@ -300,8 +276,8 @@ public:
 
 private:
     MeshRegistry(
-        gpu::vk::SyncedRing<MeshInfo>&& mesh_list,
-        gpu::vk::BufferRing<GeometryInfo>&& geometry_info,
+        gpu::vk::SyncedBuffer<MeshInfo>&& mesh_list,
+        gpu::vk::DeviceBuffer<GeometryInfo>&& geometry_info,
         gpu::vk::DeviceBuffer<mesh::Vertex>&& vertex_buffer,
         gpu::vk::DeviceBuffer<uint32_t>&& index_buffer,
         gpu::vk::DeviceBuffer<mesh::BvhGpuNode>&& node_buffer,
@@ -312,10 +288,10 @@ private:
         node_buffer_(std::move(node_buffer)), tri_buffer_(std::move(tri_buffer)) {
     }
 
-    /// List of mesh info structs.
-    gpu::vk::SyncedRing<MeshInfo> mesh_list_;
-    /// The list of geometry info buffers for each frame in flight.
-    gpu::vk::BufferRing<GeometryInfo> geometry_info_;
+    /// The buffer containing the list of mesh info structs with a CPU mirror.
+    gpu::vk::SyncedBuffer<MeshInfo> mesh_list_;
+    /// The GPU buffer containing the global geometry info struct.
+    gpu::vk::DeviceBuffer<GeometryInfo> geometry_info_;
 
     // TODO: Replace forward incrementing with some kind of ranged allocator system eventually for removal / defrag.
 

@@ -199,7 +199,6 @@ private:
     uint32_t capacity_ = 0;
     /// The CPU mirror and the source of truth for the buffers.
     std::vector<T> cpu_mirror_;
-
     /// The GPU buffer ring.
     BufferRing<T> gpu_buffers_;
     /// The number of elements in each GPU buffer.

@@ -301,14 +301,16 @@ struct ErrorType<VkImageError> {
 };
 
 enum class VkSwapchainError : std::uint8_t {
+    SurfaceSupportError,
+    SurfaceUnsupported,
     SurfaceCapabilitiesError,
     SurfaceFormatsError,
     MissingSurfaceFormats,
     MissingImageUsage,
-    NullExtent,
     SwapchainCreateError,
     GetImageError,
     ViewCreateError,
+    ResourceAccessError,
     AcquireImageError,
 };
 
@@ -321,14 +323,16 @@ struct ErrorType<VkSwapchainError> {
         using enum VkSwapchainError;
 
         switch (error) {
+            case SurfaceSupportError: return "failed to check for surface presentation support";
+            case SurfaceUnsupported: return "surface presentation is not supported for the current physical device";
             case SurfaceCapabilitiesError: return "failed to get surface capabilities";
             case SurfaceFormatsError: return "failed to get surface formats";
             case MissingSurfaceFormats: return "required surface formats are not supported";
             case MissingImageUsage: return "required swapchain image usage is not supported";
-            case NullExtent: return "swapchain extent is invalid (0x0)";
             case SwapchainCreateError: return "failed to create swapchain";
             case GetImageError: return "failed to get swapchain images";
             case ViewCreateError: return "failed to create image view for swapchain image";
+            case ResourceAccessError: return "failed to access swapchain resource";
             case AcquireImageError: return "failed to acquire swapchain image";
         }
 
