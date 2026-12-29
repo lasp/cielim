@@ -77,6 +77,7 @@ target_sources(cielim
             ${CIELIM_CPP_SOURCE}/gpu/vk/context.cppm
             ${CIELIM_CPP_SOURCE}/gpu/vk/device_buffer.cppm
             ${CIELIM_CPP_SOURCE}/gpu/vk/image.cppm
+            ${CIELIM_CPP_SOURCE}/gpu/vk/readback_buffer.cppm
             ${CIELIM_CPP_SOURCE}/gpu/vk/synced_buffer.cppm
             ${CIELIM_CPP_SOURCE}/gpu/vk/synced_ring.cppm
             ${CIELIM_CPP_SOURCE}/render/vk.cppm
@@ -87,6 +88,7 @@ target_sources(cielim
             ${CIELIM_CPP_SOURCE}/render/vk/pipeline.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/present_sink.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/push_constants.cppm
+            ${CIELIM_CPP_SOURCE}/render/vk/readback_sink.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/recorder.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/render_stream.cppm
             ${CIELIM_CPP_SOURCE}/render/vk/render_target.cppm

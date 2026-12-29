@@ -8,6 +8,7 @@ module;
 #include <cstddef>
 #include <cstring>
 #include <format>
+#include <span>
 
 #include <volk/volk.h>
 #include <vulkan/vk_enum_string_helper.h>
@@ -119,6 +120,8 @@ public:
     /// Only valid if the buffer was created with persistent CPU mapping (`VMA_ALLOCATION_CREATE_MAPPED_BIT`) and the
     /// buffer's memory is host-visible. This bypasses the use of a staging buffer.
     ///
+    /// This should only be called after the GPU has finished reading from or otherwise using the buffer.
+    ///
     /// @param offset Byte offset into the buffer at which to begin writing.
     /// @param data Pointer to the source data to copy.
     /// @param size Number of bytes to copy.
@@ -132,7 +135,6 @@ public:
                 }
             );
         }
-
         if (offset > this->size_) {
             return Err(
                 error::DetailedError{
@@ -141,7 +143,6 @@ public:
                 }
             );
         }
-
         if (const auto available_bytes = this->size_ - offset; size > available_bytes) {
             return Err(
                 error::DetailedError{
@@ -154,9 +155,71 @@ public:
         std::memcpy(this->mapped_data_ + offset, data, size);
 
         // Make the write immediately visible for non-coherent memory.
-        vmaFlushAllocation(this->vma_allocator_handle_, this->allocation_.get(), offset, size);
+        if (const auto result = vmaFlushAllocation(this->vma_allocator_handle_, this->allocation_.get(), offset, size);
+            result != VK_SUCCESS) {
+            return Err(
+                error::DetailedError{
+                    .errc = make_error_code(error::VkBufferError::FlushAllocationError),
+                    .detail = string_VkResult(result),
+                }
+            );
+        }
 
         return {};
+    }
+
+    /// Directly reads data from the buffer's mapped host-visible memory.
+    ///
+    /// Only valid if the buffer was created with persistent CPU mapping (`VMA_ALLOCATION_CREATE_MAPPED_BIT`) and the
+    /// buffer's memory is host-visible for reads, for example, by using `VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT`.
+    ///
+    /// This should only be called after the GPU has finished writing into the buffer.
+    ///
+    /// The returned contents are a read-only view into the buffer and should not be used after the buffer's contents
+    /// have been modified or destroyed.
+    ///
+    /// @param offset Byte offset into the buffer at which to begin reading.
+    /// @param size Number of bytes to read.
+    /// @return Byte span with the buffer data on success or an error code otherwise.
+    auto direct_read(const VkDeviceSize offset, const VkDeviceSize size) const -> Result<std::span<const std::byte>> {
+        if (this->mapped_data_ == nullptr) {
+            return Err(
+                error::DetailedError{
+                    .errc = make_error_code(error::VkBufferError::NullMappedMemory),
+                    .detail = "",
+                }
+            );
+        }
+        if (offset > this->size_) {
+            return Err(
+                error::DetailedError{
+                    .errc = make_error_code(error::VkBufferError::BufferOverflow),
+                    .detail = std::format("offset {} exceeds buffer size {}", offset, this->size_),
+                }
+            );
+        }
+        if (const auto available_bytes = this->size_ - offset; size > available_bytes) {
+            return Err(
+                error::DetailedError{
+                    .errc = make_error_code(error::VkBufferError::BufferOverflow),
+                    .detail = std::format("need {} bytes, only {} available", size, available_bytes),
+                }
+            );
+        }
+
+        // Ensures CPU cache sees the newly written GPU data.
+        if (const auto result
+            = vmaInvalidateAllocation(this->vma_allocator_handle_, this->allocation_.get(), offset, size);
+            result != VK_SUCCESS) {
+            return Err(
+                error::DetailedError{
+                    .errc = make_error_code(error::VkBufferError::InvalidateAllocationError),
+                    .detail = string_VkResult(result),
+                }
+            );
+        }
+
+        return std::span(this->mapped_data_ + offset, size);
     }
 
     /// Returns the Vulkan buffer handle.

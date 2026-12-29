@@ -5,7 +5,6 @@
 
 module;
 
-#include <array>
 #include <cstdint>
 #include <span>
 
@@ -18,11 +17,11 @@ import cielim.error;
 import cielim.gpu.vk;
 import cielim.result;
 import cielim.snapshot;
-import :frame_counter;
 import :mesh_registry;
 import :pipeline;
 import :present_sink;
 import :push_constants;
+import :readback_sink;
 import :render_target;
 
 export namespace cielim::render::vk {
@@ -126,7 +125,7 @@ public:
         const VkImage swapchain_image = swapchain_image_result.value();
 
         // Transition the swapchain image to transfer destination.
-        transition_image_layout(
+        transition_image_state(
             command_buffer,
             swapchain_image,
             {
@@ -183,7 +182,7 @@ public:
         vkCmdBlitImage2(command_buffer, &blit_info);
 
         // Transition the swapchain image to presentation.
-        transition_image_layout(
+        transition_image_state(
             command_buffer,
             swapchain_image,
             {
@@ -197,6 +196,69 @@ public:
                 .access = {},
             },
             VK_IMAGE_ASPECT_COLOR_BIT
+        );
+
+        return {};
+    }
+
+    /// Records commands to copy an output image to a readback buffer.
+    ///
+    /// @param command_buffer The command buffer into which rendering commands are to be recorded.
+    /// @param render_target The render target holding the images to render to.
+    /// @param frame_index The current frame index.
+    /// @param readback_sink The image sink that holds the readback buffers.
+    /// @return Void on success or an error code otherwise.
+    static auto record_readback(
+        const VkCommandBuffer command_buffer,
+        RenderTarget& render_target,
+        const uint32_t frame_index,
+        const ReadbackSink& readback_sink
+    ) -> Result<void> {
+        // Transition the output image to transfer source.
+        transition_image(command_buffer, render_target.get_output_ref(), TRANSFER_READ_STATE, false);
+
+        const auto readback_result = readback_sink.get_buffer(frame_index);
+
+        if (!readback_result.has_value()) {
+            return Err(readback_result.error().with_trace("failed to record readback commands"));
+        }
+
+        const VkBuffer readback_buffer = readback_result.value();
+
+        const auto [width, height] = render_target.get_extent();
+
+        const VkBufferImageCopy copy_region {
+            .bufferOffset = 0,      // Copy image contents into the whole buffer.
+            .bufferRowLength = 0,   // Pack tightly since the readback buffer should be sized exactly to image extent.
+            .bufferImageHeight = 0, // " ".
+            .imageSubresource = {
+                .aspectMask = render_target.get_output_ref().get_aspect(),
+                .mipLevel = 0,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+            .imageOffset = {.x = 0, .y = 0, .z = 0},
+            .imageExtent = {.width = width, .height = height, .depth = 1},
+        };
+
+        vkCmdCopyImageToBuffer(
+            command_buffer,
+            render_target.get_output_ref().get_image(),
+            render_target.get_output_ref().state_.layout,
+            readback_buffer,
+            1,
+            &copy_region
+        );
+
+        // Transition the buffer to host (CPU) read. A transition isn't needed before the image copy to buffer because
+        // waiting on the timeline semaphore with the frame counter prevents the GPU from writing while the CPU reads.
+        transition_buffer_state(
+            command_buffer,
+            readback_buffer,
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_HOST_BIT,
+            VK_ACCESS_2_HOST_READ_BIT
         );
 
         return {};
@@ -245,20 +307,18 @@ public:
         return {};
     }
 
-    /// Submits commands to the GPU.
+    /// Ends command recording and submits to the GPU.
     ///
     /// @param context The Vulkan context.
-    /// @param frame_index The current frame index.
-    /// @param present_sink The image sink that presents a rendered image to the swapchain.
-    /// @param command_buffer The command buffer into which rendering commands are to be recorded.
-    /// @param frame_counter The frame counter used to pace this stream's frames and reuse of its frame resources.
+    /// @param command_buffer The command buffer whose commands are to be submitted.
+    /// @param wait_semaphores The list of info structs for the wait semaphores.
+    /// @param signal_semaphores The list of info structs for the signal semaphores.
     /// @return Void on success or an error code otherwise.
     static auto submit_commands(
         const gpu::vk::Context& context,
-        const uint32_t frame_index,
-        const PresentSink& present_sink,
         const VkCommandBuffer command_buffer,
-        FrameCounter& frame_counter
+        const std::span<const VkSemaphoreSubmitInfo> wait_semaphores,
+        const std::span<const VkSemaphoreSubmitInfo> signal_semaphores
     ) -> Result<void> {
         if (const auto result = vkEndCommandBuffer(command_buffer); result != VK_SUCCESS) {
             return Err(
@@ -270,41 +330,22 @@ public:
             );
         }
 
-        VkQueue graphics_queue = context.get_queue();
-
-        const auto present_wait_result = present_sink.get_wait_info(frame_index);
-
-        if (!present_wait_result.has_value()) {
-            return Err(present_wait_result.error().with_trace("failed to submit commands"));
-        }
-
-        const auto present_signal_result = present_sink.get_signal_info();
-
-        if (!present_signal_result.has_value()) {
-            return Err(present_signal_result.error().with_trace("failed to submit commands"));
-        }
-
-        // Signal the frame counter when all commands have been executed and the pool can be reused.
-        VkSemaphoreSubmitInfo signal_timeline_info
-            = frame_counter.get_signal_info(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-
-        std::array wait_semaphores = {present_wait_result.value()};
-        std::array signal_semaphores = {signal_timeline_info, present_signal_result.value()};
-
-        VkCommandBufferSubmitInfo buffer_submit_info = {
+        const VkCommandBufferSubmitInfo buffer_submit_info = {
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
             .commandBuffer = command_buffer,
         };
 
-        VkSubmitInfo2 submit_info = {
+        const VkSubmitInfo2 submit_info = {
             .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-            .waitSemaphoreInfoCount = wait_semaphores.size(),
+            .waitSemaphoreInfoCount = static_cast<uint32_t>(wait_semaphores.size()),
             .pWaitSemaphoreInfos = wait_semaphores.data(),
             .commandBufferInfoCount = 1,
             .pCommandBufferInfos = &buffer_submit_info,
-            .signalSemaphoreInfoCount = signal_semaphores.size(),
+            .signalSemaphoreInfoCount = static_cast<uint32_t>(signal_semaphores.size()),
             .pSignalSemaphoreInfos = signal_semaphores.data(),
         };
+
+        const VkQueue graphics_queue = context.get_queue();
 
         if (const auto result = vkQueueSubmit2(graphics_queue, 1, &submit_info, nullptr); result != VK_SUCCESS) {
             return Err(
@@ -315,9 +356,6 @@ public:
                 }
             );
         }
-
-        // The frame's commands have been submitted, so its slot in the frame counter is now spoken for.
-        frame_counter.increment();
 
         return {};
     }
@@ -553,18 +591,18 @@ private:
             image.state_.layout = VK_IMAGE_LAYOUT_UNDEFINED;
         }
 
-        transition_image_layout(command_buffer, image.get_image(), image.state_, new_state, image.get_aspect());
+        transition_image_state(command_buffer, image.get_image(), image.state_, new_state, image.get_aspect());
         image.state_ = new_state;
     }
 
-    /// Transitions an image from one layout to another.
+    /// Transitions an image from one state to another.
     ///
     /// @param command_buffer The command buffer into which this transition should be recorded.
     /// @param image The image whose layout is to be transitioned.
     /// @param old_state The current (old) state of the image before the transition.
     /// @param new_state The desired (new) state of the image after the transition.
     /// @param aspect_flags The type of data contained in the image being transitioned.
-    static auto transition_image_layout(
+    static auto transition_image_state(
         const VkCommandBuffer command_buffer,
         const VkImage image,
         const gpu::vk::ImageState& old_state,
@@ -596,6 +634,45 @@ private:
             .dependencyFlags = {},
             .imageMemoryBarrierCount = 1,
             .pImageMemoryBarriers = &barrier,
+        };
+
+        vkCmdPipelineBarrier2(command_buffer, &dependency_info);
+    }
+
+    /// Transitions a buffer from one state to another.
+    ///
+    /// @param command_buffer The command buffer into which this transition should be recorded.
+    /// @param buffer The buffer whose layout is to be transitioned.
+    /// @param old_stages The current (old) stage flags of the buffer.
+    /// @param old_access The current (old) access flags of the buffer.
+    /// @param new_stages The desired (new) stage flags of the buffer.
+    /// @param new_access The desired (new) access flags of the buffer.
+    static auto transition_buffer_state(
+        const VkCommandBuffer command_buffer,
+        const VkBuffer buffer,
+        const VkPipelineStageFlags2 old_stages,
+        const VkAccessFlags2 old_access,
+        const VkPipelineStageFlags2 new_stages,
+        const VkAccessFlags2 new_access
+    ) -> void {
+        VkBufferMemoryBarrier2 barrier = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+            .srcStageMask = old_stages,
+            .srcAccessMask = old_access,
+            .dstStageMask = new_stages,
+            .dstAccessMask = new_access,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, // Ignored because everything uses the same queue family.
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = buffer,
+            .offset = 0,           // Transition the whole buffer.
+            .size = VK_WHOLE_SIZE, // " ".
+        };
+
+        const VkDependencyInfo dependency_info = {
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .dependencyFlags = {},
+            .bufferMemoryBarrierCount = 1,
+            .pBufferMemoryBarriers = &barrier,
         };
 
         vkCmdPipelineBarrier2(command_buffer, &dependency_info);

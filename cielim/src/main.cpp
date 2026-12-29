@@ -179,8 +179,7 @@ auto run(const std::filesystem::path& base_path) -> int {
         shader_dir,
         RENDER_WIDTH,
         RENDER_HEIGHT,
-        static_cast<uint32_t>(instances.size()),
-        vk_swapchain
+        static_cast<uint32_t>(instances.size())
     );
 
     if (!render_stream_result.has_value()) {
@@ -189,6 +188,11 @@ auto run(const std::filesystem::path& base_path) -> int {
     }
 
     auto render_stream = std::move(render_stream_result).value();
+
+    if (const auto result = render_stream.attach_present_sink(vk_context, vk_swapchain); !result.has_value()) {
+        fatal_error(&window, result.error().message());
+        return EXIT_FAILURE;
+    }
 
     cielim::snapshot::Camera camera;
 
@@ -343,7 +347,7 @@ auto run(const std::filesystem::path& base_path) -> int {
             return EXIT_FAILURE;
         }
 
-        if (render_result.value() == cielim::render::vk::FrameStatus::SwapchainDirty) {
+        if (render_result.value().swapchain_dirty) {
             swapchain_dirty = true;
         }
     }

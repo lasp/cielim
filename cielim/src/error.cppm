@@ -255,6 +255,8 @@ enum class VkBufferError : std::uint8_t {
     BufferCreateError,
     NullMappedMemory,
     BufferOverflow,
+    FlushAllocationError,
+    InvalidateAllocationError,
 };
 
 template <>
@@ -270,6 +272,8 @@ struct ErrorType<VkBufferError> {
             case BufferCreateError: return "failed to allocate buffer memory";
             case NullMappedMemory: return "mapped memory is not allocated or could not be found";
             case BufferOverflow: return "buffer overflow";
+            case FlushAllocationError: return "failed to flush buffer allocation";
+            case InvalidateAllocationError: return "failed to invalidate buffer allocation";
         }
 
         return "unknown buffer error";

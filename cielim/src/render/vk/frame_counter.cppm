@@ -77,22 +77,26 @@ public:
         return frame_counter;
     }
 
-    /// Waits for the value signaled by the frame `pool_size` slots back.
+    /// Waits on the current thread for the nth frame to finish on the GPU.
     ///
-    /// Does nothing if fewer than `pool_size` frames have been submitted.
+    /// Frame counting starts at 0, so if one wants to wait on the first frame drawn, `frame_number` should be zero.
     ///
-    /// @param pool_size The number of slots in the resource pool asking to reuse a slot.
+    /// Does nothing if the nth frame has not been drawn yet.
+    ///
+    /// @param frame_number The nth frame to wait on.
     /// @return Void on success or an error code otherwise.
-    auto wait_for_slot(const uint32_t pool_size) const -> Result<void> {
+    auto wait_for_frame(const uint64_t frame_number) const -> Result<void> {
         if (!this->timeline_semaphore_) {
             return {}; // The timeline semaphore is null and can't be waited on.
         }
-        if (this->frame_counter_ < pool_size) {
-            return {}; // Nothing has used this slot yet.
+        if (this->frame_counter_ <= frame_number) {
+            return {}; // The frame has yet to be drawn.
         }
 
         VkSemaphore timeline_semaphore_handle = this->timeline_semaphore_.get();
-        uint64_t wait_value = (this->frame_counter_ - pool_size) + 1;
+
+        // Each frame signals its number + 1, so for example: frame 0 signals value 1, frame 1 signals value 2, etc.
+        uint64_t wait_value = frame_number + 1;
 
         const VkSemaphoreWaitInfo wait_info = {
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
@@ -112,6 +116,19 @@ public:
         }
 
         return {};
+    }
+
+    /// Waits for the value signaled by the frame `pool_size` slots back.
+    ///
+    /// Does nothing if fewer than `pool_size` frames have been submitted.
+    ///
+    /// @param pool_size The number of slots in the resource pool asking to reuse a slot.
+    /// @return Void on success or an error code otherwise.
+    auto wait_for_slot(const uint32_t pool_size) const -> Result<void> {
+        if (this->frame_counter_ < pool_size) {
+            return {}; // Nothing has used this slot yet.
+        }
+        return this->wait_for_frame(this->frame_counter_ - pool_size);
     }
 
     /// Waits for every submitted frame to finish on the GPU.

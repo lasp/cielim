@@ -12,6 +12,7 @@ export import :mesh_registry;
 export import :pipeline;
 export import :present_sink;
 export import :push_constants;
+export import :readback_sink;
 export import :recorder;
 export import :render_stream;
 export import :render_target;

@@ -8,8 +8,10 @@ module;
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include <volk/volk.h>
 
@@ -22,6 +24,7 @@ import :command_resources;
 import :frame_counter;
 import :pipeline;
 import :present_sink;
+import :readback_sink;
 import :recorder;
 import :render_target;
 import :scene_tables;
@@ -30,14 +33,16 @@ import :shader;
 
 export namespace cielim::render::vk {
 
-/// The outcome of a render stream drawing a frame.
-enum class FrameStatus : std::uint8_t {
+/// The outcome flags of a render stream drawing a frame.
+struct FrameStatus {
     /// The frame was drawn successfully.
-    Success,
+    bool success{};
+    /// There is no sink attached to which an image can be given.
+    bool no_sink{};
     /// The render stream's sink is unavailable.
-    SinkUnavailable,
+    bool sink_unavailable{};
     /// The render stream's sink's swapchain is dirty and needs to be recreated; the frame may not have been drawn.
-    SwapchainDirty,
+    bool swapchain_dirty{};
 };
 
 /// A single rendering stream with a source render target into which images are rendered and a sink to which they are
@@ -68,7 +73,6 @@ public:
     /// @param target_width The width of the render target images.
     /// @param target_height The height of the render target images.
     /// @param instance_capacity The initial instance capacity of the stream's scene view.
-    /// @param swapchain The swapchain to link to the presentation sink.
     /// @return A `RenderStream` object on success or an error on failure.
     static auto create(
         const gpu::vk::Context& context,
@@ -77,8 +81,7 @@ public:
         const std::filesystem::path& shader_dir,
         const uint32_t target_width,
         const uint32_t target_height,
-        const uint32_t instance_capacity,
-        const Swapchain& swapchain
+        const uint32_t instance_capacity
     ) -> Result<RenderStream> {
         // Frames in flight are two for double buffering or three for triple buffering.
         const uint32_t frames_in_flight = triple_buffer ? 3 : 2;
@@ -119,12 +122,6 @@ public:
             return Err(scene_tables_result.error().with_trace("failed to create render stream"));
         }
 
-        auto sink_result = PresentSink::create(context, swapchain, frames_in_flight);
-
-        if (!sink_result.has_value()) {
-            return Err(sink_result.error().with_trace("failed to create render stream"));
-        }
-
         utils::log::info(
             "Created render stream ({}x{}, {} frames in flight)", target_width, target_height, frames_in_flight
         );
@@ -136,9 +133,105 @@ public:
             std::move(render_target_result).value(),
             std::move(scene_view_result).value(),
             std::move(scene_tables_result).value(),
-            std::move(sink_result).value(),
             frames_in_flight
         );
+    }
+
+    /// Attaches a presentation sink to the render stream.
+    ///
+    /// This doesn't do anything if a presentation sink is already attached to the render stream.
+    ///
+    /// @param context The Vulkan context.
+    /// @param swapchain The swapchain to link to the presentation sink. This must outlive the render stream or at least
+    /// until the presentation sink is reset.
+    /// @return Void on success or an error code otherwise.
+    auto attach_present_sink(const gpu::vk::Context& context, const Swapchain& swapchain) -> Result<void> {
+        if (this->present_sink_.has_value()) {
+            utils::log::warn("Could not attach presentation sink to render stream because one was already attached");
+            return {};
+        }
+
+        auto result = PresentSink::create(context, swapchain, this->frames_in_flight_);
+
+        if (!result.has_value()) {
+            return Err(result.error().with_trace("failed to attach presentation sink to render stream"));
+        }
+
+        this->present_sink_.emplace(std::move(result).value());
+
+        if (swapchain.is_empty()) {
+            utils::log::info("Attached presentation sink for empty swapchain to render stream");
+        } else {
+            const auto [width, height] = swapchain.get_extent().value();
+            const auto num_images = swapchain.get_num_images().value();
+            utils::log::info(
+                "Attached presentation sink for swapchain ({}x{}, {} images) to render stream",
+                width,
+                height,
+                num_images
+            );
+        }
+
+        return {};
+    }
+
+    /// Attaches a readback sink to the render stream.
+    ///
+    /// This doesn't do anything if a readback sink is already attached to the render stream.
+    ///
+    /// @param context The Vulkan context.
+    /// @param allocator The VMA allocator.
+    /// @return Void on success or an error code otherwise.
+    auto attach_readback_sink(const gpu::vk::Context& context, const gpu::vk::Allocator& allocator) -> Result<void> {
+        if (this->readback_sink_.has_value()) {
+            utils::log::warn("Could not attach readback sink to render stream because one was already attached");
+            return {};
+        }
+
+        const auto [width, height] = this->render_target_.get_extent();
+        auto result = ReadbackSink::create(context, allocator, this->frames_in_flight_, width, height);
+
+        if (!result.has_value()) {
+            return Err(result.error().with_trace("failed to attach readback sink to render stream"));
+        }
+
+        this->readback_sink_.emplace(std::move(result).value());
+
+        utils::log::info("Attached readback sink to render stream");
+
+        return {};
+    }
+
+    /// Detaches the presentation sink.
+    ///
+    /// This necessarily waits for every frame in flight to finish rendering before the sink can reset.
+    ///
+    /// @return Void on success or an error code otherwise.
+    auto detach_present_sink() -> Result<void> {
+        // The sink can't be reset until every frame in flight is finished.
+        if (const auto result = this->frame_counter_.wait_for_all(); !result.has_value()) {
+            return Err(result.error().with_trace("failed to reset presentation sink"));
+        }
+
+        this->present_sink_.reset();
+
+        return {};
+    }
+
+    /// Detaches the readback sink.
+    ///
+    /// This necessarily waits for every frame in flight to finish rendering before the sink can reset.
+    ///
+    /// @return Void on success or an error code otherwise.
+    auto detach_readback_sink() -> Result<void> {
+        // The sink can't be reset until every frame in flight is finished.
+        if (const auto result = this->frame_counter_.wait_for_all(); !result.has_value()) {
+            return Err(result.error().with_trace("failed to reset readback sink"));
+        }
+
+        this->readback_sink_.reset();
+
+        return {};
     }
 
     /// Draws a frame to the render stream's render target and gives it to the sink.
@@ -152,11 +245,12 @@ public:
         const MeshRegistry& mesh_registry,
         const std::span<const snapshot::Instance> instances
     ) -> Result<FrameStatus> {
-        auto status = FrameStatus::Success;
+        FrameStatus status{};
 
-        // Skip rendering if the sink isn't available.
-        if (!this->present_sink_.is_available()) {
-            return FrameStatus::SinkUnavailable;
+        // Skip rendering if there is no sink.
+        if (!this->present_sink_.has_value() && !this->readback_sink_.has_value()) {
+            status.no_sink = true;
+            return status;
         }
 
         // The slot in the frame-in-flight buffer to render to; 0-1 for double-buffering, 0-2 for triple-buffering.
@@ -167,17 +261,28 @@ public:
             return Err(result.error().with_trace("failed to draw frame"));
         }
 
-        const auto acquire_result = this->present_sink_.acquire_image(frame_index);
+        if (this->present_sink_.has_value()) {
+            auto& present_sink = this->present_sink_.value();
 
-        if (!acquire_result.has_value()) {
-            return Err(acquire_result.error().with_trace("failed to draw frame"));
-        }
+            // Skip rendering if the sink isn't otherwise available.
+            if (!present_sink.is_available()) {
+                status.sink_unavailable = true;
+                return status;
+            }
 
-        if (acquire_result.value() == PresentStatus::SwapchainOutOfDate) {
-            return FrameStatus::SwapchainDirty; // Skip rendering if the swapchain is out of date.
-        }
-        if (acquire_result.value() == PresentStatus::SwapchainSubOptimal) {
-            status = FrameStatus::SwapchainDirty;
+            const auto acquire_result = present_sink.acquire_image(frame_index);
+
+            if (!acquire_result.has_value()) {
+                return Err(acquire_result.error().with_trace("failed to draw frame"));
+            }
+
+            if (acquire_result.value() == PresentStatus::SwapchainOutOfDate) {
+                status.swapchain_dirty = true;
+                return status; // Skip rendering if the swapchain is out of date.
+            }
+            if (acquire_result.value() == PresentStatus::SwapchainSubOptimal) {
+                status.swapchain_dirty = true;
+            }
         }
 
         // Get GPU command resources for the frame in the frame buffer we're rendering to.
@@ -237,27 +342,59 @@ public:
             instances
         );
 
-        if (const auto result = Recorder::record_present(command_buffer, this->render_target_, this->present_sink_);
+        std::vector<VkSemaphoreSubmitInfo> wait_info;
+        std::vector<VkSemaphoreSubmitInfo> signal_info;
+
+        // The frame counter should be signaled when all commands have been executed and the command pool can be reused.
+        signal_info.emplace_back(this->frame_counter_.get_signal_info(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT));
+
+        if (this->present_sink_.has_value()) {
+            auto& present_sink = this->present_sink_.value();
+
+            if (const auto result = Recorder::record_present(command_buffer, this->render_target_, present_sink);
+                !result.has_value()) {
+                return Err(result.error().with_trace("failed to draw frame"));
+            }
+
+            const auto present_wait_result = present_sink.get_wait_info(frame_index);
+
+            if (!present_wait_result.has_value()) {
+                return Err(present_wait_result.error().with_trace("failed to draw frame"));
+            }
+
+            const auto present_signal_result = present_sink.get_signal_info();
+
+            if (!present_signal_result.has_value()) {
+                return Err(present_signal_result.error().with_trace("failed to draw frame"));
+            }
+
+            wait_info.emplace_back(present_wait_result.value());
+            signal_info.emplace_back(present_signal_result.value());
+        }
+
+        if (const auto result = Recorder::submit_commands(context, command_buffer, wait_info, signal_info);
             !result.has_value()) {
             return Err(result.error().with_trace("failed to draw frame"));
         }
 
-        if (const auto result = Recorder::submit_commands(
-                context, frame_index, this->present_sink_, command_buffer, this->frame_counter_
-            );
-            !result.has_value()) {
-            return Err(result.error().with_trace("failed to draw frame"));
+        // The frame's commands have been submitted, so its slot in the frame counter is now spoken for.
+        this->frame_counter_.increment();
+
+        if (this->present_sink_.has_value()) {
+            auto& present_sink = this->present_sink_.value();
+
+            const auto present_result = present_sink.present_to_swapchain(context);
+
+            if (!present_result.has_value()) {
+                return Err(present_result.error().with_trace("failed to draw frame"));
+            }
+
+            if (present_result.value() != PresentStatus::Success) {
+                status.swapchain_dirty = true;
+            }
         }
 
-        const auto present_result = this->present_sink_.present_to_swapchain(context);
-
-        if (!present_result.has_value()) {
-            return Err(present_result.error().with_trace("failed to draw frame"));
-        }
-
-        if (present_result.value() != PresentStatus::Success) {
-            status = FrameStatus::SwapchainDirty;
-        }
+        status.success = true;
 
         return status;
     }
@@ -321,13 +458,11 @@ private:
         RenderTarget&& render_target,
         SceneView&& scene_view,
         SceneTables&& scene_tables,
-        PresentSink&& present_sink,
         const uint32_t frames_in_flight
     ) :
         command_resources_(std::move(command_resources)), frame_counter_(std::move(frame_counter)),
         render_pipelines_(std::move(render_pipelines)), render_target_(std::move(render_target)),
-        scene_view_(std::move(scene_view)), scene_tables_(std::move(scene_tables)),
-        present_sink_(std::move(present_sink)) {
+        scene_view_(std::move(scene_view)), scene_tables_(std::move(scene_tables)) {
         this->frames_in_flight_ = frames_in_flight;
     }
 
@@ -441,8 +576,11 @@ private:
     SceneView scene_view_;
     /// The info tables corresponding to the view used for rendering.
     SceneTables scene_tables_;
-    /// The sink to which rendered images are given.
-    PresentSink present_sink_;
+
+    /// A sink that presents rendered images to a swapchain.
+    std::optional<PresentSink> present_sink_;
+    /// A sink that reads back image data from the GPU to host RAM.
+    std::optional<ReadbackSink> readback_sink_;
 };
 
 } // namespace cielim::render::vk
